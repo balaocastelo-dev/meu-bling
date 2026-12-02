@@ -11,6 +11,8 @@ import { dadosEmpresa, enderecoLinha, formatarDocumento, formatarTelefone } from
 import { logoParaPdf } from '../comum/logo.js';
 import { nomeArquivoDocumento } from '../comum/nome-arquivo.js';
 import type { carregarVenda } from './service.js';
+import { garantiaDoItemDaVenda } from '../documentos/classificar.js';
+import { rotuloGarantia } from '../documentos/prazo.js';
 
 type Venda = Awaited<ReturnType<typeof carregarVenda>>;
 
@@ -26,6 +28,13 @@ function pdfParaBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
     doc.on('error', reject);
     doc.end();
   });
+}
+
+function linhaGarantia(v: Venda, i: Venda['itens'][number]): string | null {
+  if (i.produto?.tipo === 'S') return null;
+  const g = garantiaDoItemDaVenda(v, i);
+  if (!g.dias && g.meses == null) return null;
+  return `Garantia: ${rotuloGarantia(g.texto, g.validaAte)}`;
 }
 
 function fretePorConta(v: number) {
@@ -146,12 +155,14 @@ export async function pdfVenda(v: Venda): Promise<Buffer> {
   v.itens.forEach((i, idx) => {
     const descW = cols[2].w - 6;
     const codigo = i.codigo || i.produto?.codigo || '';
+    const garantia = linhaGarantia(v, i);
     const hDesc = doc.heightOfString(i.descricao, { width: descW });
     // código longo (ex.: SITE-tob-6042, dos produtos do site) quebra dentro da própria célula, em letra menor
     doc.fontSize(7);
+    const hGar = garantia ? doc.heightOfString(garantia, { width: descW }) : 0;
     const hCod = codigo ? doc.heightOfString(codigo, { width: cols[1].w - 6 }) : 0;
     doc.fontSize(8.5);
-    const h = Math.max(14, hDesc + 5, hCod + 5);
+    const h = Math.max(14, hDesc + hGar + 5, hCod + 5);
     if (y + h > 800) {
       doc.addPage();
       y = 36;
@@ -163,7 +174,8 @@ export async function pdfVenda(v: Venda): Promise<Buffer> {
     cols.forEach((cl, k) => {
       if (k === 1) doc.fontSize(7).fillColor(cinza);
       doc.text(valores[k], x + 3, y + 3, { width: cl.w - 6, align: cl.al, lineBreak: k === 1 || k === 2 });
-      if (k === 1) doc.fontSize(8.5).fillColor(preto);
+      if (k === 2 && garantia) doc.fontSize(7).fillColor(cinza).text(garantia, x + 3, y + 3 + hDesc, { width: cl.w - 6 });
+      if (k === 1 || k === 2) doc.fontSize(8.5).fillColor(preto);
       x += cl.w;
     });
     y += h;

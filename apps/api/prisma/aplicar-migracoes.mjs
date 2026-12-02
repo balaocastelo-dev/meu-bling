@@ -36,6 +36,7 @@ const GARANTIA = '20261110140000_garantia_escolhida';
 const SEM_JUROS = '20261113120000_link_parcelas_sem_juros';
 const CONTAS_PAGAR_BLING = '20261114133000_conta_pagar_sincronismo_bling';
 const INDICES_VENDA = '20261114190000_indices_movimento_venda';
+const PRAZO_GARANTIA = '20261202150000_prazo_garantia_venda';
 
 /** Colunas que a migração de transferência copia antes de trocar a tabela. */
 const COLUNAS_ANTIGAS = [
@@ -190,6 +191,17 @@ function lerEstado(DatabaseSync, arquivo) {
         indice(db, 'MovimentoFinanceiro_contaPagarId_idx') &&
         indice(db, 'ContaPagar_origemTipo_origemId_idx') &&
         indice(db, 'ContaPagar_competencia_idx'),
+      prazoGarantia:
+        tabela(db, 'Venda') &&
+        tabela(db, 'VendaItem') &&
+        tabela(db, 'Produto') &&
+        tabela(db, 'CategoriaProduto') &&
+        colunas(db, 'Venda').includes('garantiaValor') &&
+        colunas(db, 'Venda').includes('garantiaUnidade') &&
+        colunas(db, 'VendaItem').includes('garantiaValor') &&
+        colunas(db, 'VendaItem').includes('garantiaUnidade') &&
+        colunas(db, 'Produto').includes('garantiaMeses') &&
+        colunas(db, 'CategoriaProduto').includes('garantiaMeses'),
       formato: classificarLancamento(nomes),
       aplicadas,
       falhas,
@@ -218,6 +230,7 @@ function baseline(estado) {
   if (estado.semJuros) marcar.push(SEM_JUROS);
   if (estado.contasPagarBling) marcar.push(CONTAS_PAGAR_BLING);
   if (estado.indicesVenda) marcar.push(INDICES_VENDA);
+  if (estado.prazoGarantia) marcar.push(PRAZO_GARANTIA);
   if (estado.formato === 'inesperado') {
     console.log('[banco] LancamentoAutomatico não está no formato da migração. Não vou recriar a tabela.');
   } else if (estado.formato === 'antigo') {

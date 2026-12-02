@@ -27,6 +27,8 @@ import { estornarSaidasDaVenda, resumoCaixaDaVenda, sincronizarSaidasDaVenda } f
 import { marcaCompraDaVenda, obsCompraPagaAoFinalizar } from '../comum/compra-venda.js';
 import { promoverPapel } from '../comum/papel-contato.js';
 import type { ItemInput, ParcelaInput, TipoVenda, VendaInput } from './schemas.js';
+import { garantiaDoItemDaVenda, unidadeDaGarantia } from '../documentos/classificar.js';
+import { prazoSalvo, type PrazoGarantia } from '../documentos/prazo.js';
 
 export { marcaCompraDaVenda, obsCompraPagaAoFinalizar };
 
@@ -55,7 +57,7 @@ export const includeCompleto = {
   transportadora: { select: { id: true, nome: true, documento: true } },
   deposito: { select: { id: true, nome: true } },
   categoriaFinanceira: { select: { id: true, nome: true } },
-  itens: { orderBy: { ordem: 'asc' as const }, include: { produto: { select: { id: true, nome: true, codigo: true, tipo: true, controlaEstoque: true, unidade: true, ncm: true, imagemUrl: true, prontaEntrega: true } } } },
+  itens: { orderBy: { ordem: 'asc' as const }, include: { produto: { select: { id: true, nome: true, codigo: true, tipo: true, controlaEstoque: true, unidade: true, ncm: true, imagemUrl: true, prontaEntrega: true, garantiaDias: true, garantiaMeses: true, categoria: { select: { id: true, nome: true, garantiaMeses: true } } } } } },
   parcelas: {
     orderBy: { numero: 'asc' as const },
     include: {
@@ -88,7 +90,20 @@ export async function vendaCompleta(id: number) {
   const pendencias = modulo === 'VENDA' ? pendenciasFinalizacao(v as any) : [];
   const caixa = v.tipo === 'PEDIDO' ? await resumoCaixaDaVenda(prisma, id) : null;
   const faltasCadastro = faltasCadastroCliente(v.contato);
-  return { ...v, fechamento: fechamentoVenda(v, await carregarCfgCustos()), caixa, historico: hist, situacoesPermitidas: permitidas.map((s) => ({ id: s.id, nome: s.nome, cor: s.cor })), finalizacao: { podeFinalizar: !pendencias.length, pendencias }, cadastroIncompleto: faltasCadastro.length > 0, faltasCadastro, tokenPublico: tokenPublico('venda', id), linkPublico: linkPublico('venda', id) };
+  const itens = v.itens.map((i) => {
+    const g = garantiaDoItemDaVenda(v, i);
+    return {
+      ...i,
+      garantiaEfetiva: {
+        valor: g.meses ?? g.dias,
+        unidade: unidadeDaGarantia(g),
+        texto: g.texto,
+        validaAte: g.validaAte,
+        salva: !!(i.garantiaValor || i.garantiaMeses || v.garantiaValor),
+      },
+    };
+  });
+  return { ...v, itens, fechamento: fechamentoVenda(v, await carregarCfgCustos()), caixa, historico: hist, situacoesPermitidas: permitidas.map((s) => ({ id: s.id, nome: s.nome, cor: s.cor })), finalizacao: { podeFinalizar: !pendencias.length, pendencias }, cadastroIncompleto: faltasCadastro.length > 0, faltasCadastro, tokenPublico: tokenPublico('venda', id), linkPublico: linkPublico('venda', id) };
 }
 
 /**
@@ -136,6 +151,36 @@ export interface ItemCalculado {
   comissaoValor: number;
   ordem: number;
   numeroSerie: string | null;
+  garantiaValor: number | null;
+  garantiaUnidade: string | null;
+  garantiaMeses: number | null;
+}
+
+/** Prazo explícito do item, ou o que já estava em garantiaMeses. Não inventa prazo. */
+export function camposPrazoItem(i: { garantiaValor?: number | null; garantiaUnidade?: string | null; garantiaMeses?: number | null }): {
+  garantiaValor: number | null;
+  garantiaUnidade: string | null;
+  garantiaMeses: number | null;
+} {
+  const explicito = prazoSalvo(i.garantiaValor, i.garantiaUnidade);
+  if (explicito) {
+    return { garantiaValor: explicito.valor, garantiaUnidade: explicito.unidade, garantiaMeses: explicito.unidade === 'MESES' ? explicito.valor : null };
+  }
+  const meses = typeof i.garantiaMeses === 'number' && Number.isInteger(i.garantiaMeses) && i.garantiaMeses > 0 && i.garantiaMeses <= 120 ? i.garantiaMeses : null;
+  return { garantiaValor: null, garantiaUnidade: null, garantiaMeses: meses };
+}
+
+export function prazoInformado(valor: number | null | undefined, unidade: string | null | undefined): PrazoGarantia | null {
+  if ((valor === null || valor === undefined) && (unidade === null || unidade === undefined)) return null;
+  const p = prazoSalvo(valor, unidade);
+  if (!p) throw new AppError('Prazo de garantia inválido. Use meses (1 a 120) ou dias (1 a 3650).', 422, 'GARANTIA');
+  return p;
+}
+
+function comPrazoGeral<T extends { garantiaValor: number | null; garantiaUnidade: string | null; garantiaMeses: number | null }>(itens: T[], geral: PrazoGarantia | null): T[] {
+  if (!geral) return itens;
+  const campos = camposPrazoItem({ garantiaValor: geral.valor, garantiaUnidade: geral.unidade });
+  return itens.map((i) => (i.garantiaValor || i.garantiaMeses ? i : { ...i, ...campos }));
 }
 
 export interface TotaisVenda {
@@ -172,6 +217,10 @@ export async function montarItens(db: Db, itens: ItemInput[], comissaoPadraoPct:
     const total = arredondar(quantidade * valorUnitario - desconto);
     if (total < 0) throw new AppError(`Item ${idx + 1}: desconto maior que o valor do item.`, 422, 'ITEM');
     const comissaoPct = i.comissaoPct ?? comissaoPadraoPct ?? 0;
+    const temPrazo = i.garantiaValor != null || i.garantiaUnidade != null;
+    if (temPrazo && !prazoSalvo(i.garantiaValor, i.garantiaUnidade)) {
+      throw new AppError(`Item ${idx + 1}: prazo de garantia inválido. Use meses (1 a 120) ou dias (1 a 3650).`, 422, 'GARANTIA');
+    }
     return {
       produtoId: p?.id ?? null,
       codigo: i.codigo ?? p?.codigo ?? null,
@@ -188,6 +237,7 @@ export async function montarItens(db: Db, itens: ItemInput[], comissaoPadraoPct:
       numeroSerie: i.numeroSerie || null,
       anuncioId: i.anuncioId ?? null,
       ordem: idx,
+      ...camposPrazoItem(i),
     };
   });
 }
@@ -254,11 +304,12 @@ export async function prepararVenda(db: Db, body: VendaInput) {
   if (!achado) throw new AppError('Cliente não encontrado.', 422, 'CONTATO');
   const contato = await promoverPapel(db, achado, 'CLIENTE');
   const comissaoPadrao = await comissaoPadraoVendedor(db, body.vendedorId);
-  const itens = await montarItens(db, body.itens, comissaoPadrao);
+  const garantia = prazoInformado(body.garantiaValor, body.garantiaUnidade);
+  const itens = comPrazoGeral(await montarItens(db, body.itens, comissaoPadrao), garantia);
   const totais = calcularTotais(itens, body);
   const data = body.data || hojeMeioDia();
   const parcelas = await montarParcelas(db, body.parcelas, totais.total, data);
-  return { contato, itens, totais, parcelas, data };
+  return { contato, itens, totais, parcelas, data, garantia };
 }
 
 /** Orçamento não movimenta estoque/financeiro nem emite nota: lança 422 se tentarem. */
@@ -302,7 +353,7 @@ export async function copiarVenda(
     comissaoPct: i.comissaoPct,
     comissaoValor: i.comissaoValor,
     numeroSerie: i.numeroSerie,
-    garantiaMeses: i.garantiaMeses,
+    ...camposPrazoItem(i),
     ordem: i.ordem,
   }));
   const custoTotal = arredondar(itens.reduce((s, i) => s + i.custoUnitario * i.quantidade, 0));
@@ -334,6 +385,8 @@ export async function copiarVenda(
       total: orig.total,
       custoTotal,
       custoLogistica: orig.custoLogistica,
+      garantiaValor: orig.garantiaValor,
+      garantiaUnidade: orig.garantiaUnidade,
       observacoes: orig.observacoes,
       observacoesInternas: opts.observacoesInternas,
       transportadoraId: orig.transportadoraId,
@@ -814,7 +867,7 @@ export async function criarVenda(body: VendaInput, usuarioId: number | null, obs
   body.contatoId = contatoId;
   const modulo = moduloDe(body.tipo);
   const venda = await prisma.$transaction(async (tx) => {
-    const { itens, totais, parcelas, data } = await prepararVenda(tx, body);
+    const { itens, totais, parcelas, data, garantia } = await prepararVenda(tx, body);
     const situacao = body.situacaoId
       ? await tx.situacao.findFirst({ where: { id: body.situacaoId, modulo, ativo: true } })
       : await situacaoInicial(modulo, tx);
@@ -850,6 +903,8 @@ export async function criarVenda(body: VendaInput, usuarioId: number | null, obs
         total: totais.total,
         custoTotal: totais.custoTotal,
         custoLogistica: body.custoLogistica,
+        garantiaValor: garantia?.valor ?? null,
+        garantiaUnidade: garantia?.unidade ?? null,
         observacoes: body.observacoes ?? null,
         observacoesInternas: body.observacoesInternas ?? null,
         transportadoraId: body.transportadoraId ?? null,

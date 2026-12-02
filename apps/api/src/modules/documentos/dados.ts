@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import { prisma } from '../../lib/prisma.js';
 import { dadosEmpresa } from '../comum/html.js';
 import { carregarVenda } from '../vendas/service.js';
-import { ehSeminovo, garantiaDoItem, tipoCertificado, type Garantia, type TipoCertificado } from './classificar.js';
+import { ehSeminovo, garantiaDoItemDaVenda, tipoCertificado, type Garantia, type TipoCertificado } from './classificar.js';
 import { sortearVersiculo, type Versiculo } from './versiculos.js';
 
 export interface ItemDoc {
@@ -65,7 +65,7 @@ export async function carregarContexto(vendaId: number) {
   const produtos = ids.length
     ? await prisma.produto.findMany({
         where: { id: { in: ids } },
-        select: { id: true, tipo: true, marca: true, garantiaDias: true, descricaoCurta: true, descricaoDetalhada: true, imagemUrl: true, categoria: { select: { nome: true } } },
+        select: { id: true, tipo: true, marca: true, garantiaDias: true, descricaoCurta: true, descricaoDetalhada: true, imagemUrl: true, categoria: { select: { nome: true, garantiaMeses: true } } },
       })
     : [];
   const mapa = new Map(produtos.map((p) => [p.id, p]));
@@ -75,6 +75,13 @@ export async function carregarContexto(vendaId: number) {
     const categoria = p?.categoria?.nome ?? null;
     const tipo = servico ? null : tipoCertificado(i.descricao, categoria);
     const seminovo = !servico && ehSeminovo(i.descricao, categoria);
+    const itemGarantia = {
+      descricao: i.descricao,
+      garantiaValor: (i as { garantiaValor?: number | null }).garantiaValor,
+      garantiaUnidade: (i as { garantiaUnidade?: string | null }).garantiaUnidade,
+      garantiaMeses: (i as { garantiaMeses?: number | null }).garantiaMeses,
+      produto: p ? { tipo: p.tipo, garantiaDias: p.garantiaDias, categoria: p.categoria } : i.produto ? { tipo: i.produto.tipo, garantiaDias: null, categoria: null } : null,
+    };
     return {
       id: i.id,
       idx: idx + 1,
@@ -93,8 +100,8 @@ export async function carregarContexto(vendaId: number) {
       tipo,
       seminovo,
       servico,
-      // o prazo escolhido pelo vendedor no aviso de impressão manda sobre a regra automática
-      garantia: garantiaDoItem(v.data, tipo, seminovo, servico ? 90 : p?.garantiaDias, (i as { garantiaMeses?: number | null }).garantiaMeses),
+      // prazo gravado no item ou na venda; venda antiga (sem prazo) segue a regra de hoje
+      garantia: garantiaDoItemDaVenda(v, itemGarantia),
     };
   });
   const site = emp.site || 'www.balao.info';

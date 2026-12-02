@@ -441,7 +441,7 @@ function termoGarantia(c: ContextoDoc, vers: () => Versiculo): string {
       ${itens.map((i) => `<tr><td><b>${esc(i.descricao)}</b></td><td>${esc(i.numeroSerie || `Pedido ${v.numero} · item ${i.idx}`)}</td><td>${i.seminovo ? 'Seminovo' : 'Novo'}</td><td class="n"><b>${esc(i.garantia.texto)}</b></td><td class="n">${dataBr(i.garantia.validaAte)}</td></tr>`).join('')}
     </tbody></table>
     <div class="caixas" style="margin-top:7px"><div class="caixa"><span class="r">Cliente</span><b>${esc(v.contato.nome)}</b>${v.contato.documento ? ` · ${esc(formatarDocumento(v.contato.documento))}` : ''}</div>
-      <div class="caixa"><span class="r">Prazos</span>Aparelhos novos: <b>12 meses</b> · seminovos: <b>3 meses</b>${itens.some((i) => !i.tipo && !i.seminovo) ? ' · acessórios: conforme a tabela acima' : ''}. Já incluída a garantia legal de 90 dias (CDC, art. 26).</div></div>
+      <div class="caixa"><span class="r">Prazos</span>O prazo de cada item é o da tabela. Sem outro prazo gravado na venda, aparelho novo fica em <b>12 meses</b> e o restante em <b>3 meses</b>. Já incluída a garantia legal de 90 dias (CDC, art. 26).</div></div>
     <div class="estica">
       <div class="duas">
         <div class="bloco ok"><h3>${ICONE_OK} O que a garantia cobre</h3><ul>
