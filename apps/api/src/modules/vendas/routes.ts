@@ -348,7 +348,7 @@ export default async function vendasRoutes(app: FastifyInstance) {
     const body = vendaSchema.parse(mesclarComAtual(atual, corpoPut));
     if (!body.contatoId) body.contatoId = await consumidorFinalId();
     await prisma.$transaction(async (tx) => {
-      const { itens, totais, parcelas, data } = await prepararVenda(tx, body);
+      const { itens, totais, parcelas, data, garantia } = await prepararVenda(tx, body);
       // parcelas: preserva as já vinculadas a conta (não há, pois contas não lançadas) → recria
       await tx.vendaItem.deleteMany({ where: { vendaId: id } });
       await tx.vendaParcela.deleteMany({ where: { vendaId: id } });
@@ -373,6 +373,8 @@ export default async function vendasRoutes(app: FastifyInstance) {
           total: totais.total,
           custoTotal: totais.custoTotal,
           custoLogistica: body.custoLogistica,
+          garantiaValor: garantia?.valor ?? null,
+          garantiaUnidade: garantia?.unidade ?? null,
           observacoes: body.observacoes ?? null,
           observacoesInternas: body.observacoesInternas ?? null,
           transportadoraId: body.transportadoraId ?? null,
@@ -820,7 +822,9 @@ function mesclarComAtual(atual: Awaited<ReturnType<typeof carregarVenda>>, body:
     fretePorConta: atual.fretePorConta,
     quantidadeVolumes: atual.quantidadeVolumes,
     pesoBruto: atual.pesoBruto,
-    itens: atual.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoInformado ? i.custoUnitario : null })),
+    garantiaValor: atual.garantiaValor,
+    garantiaUnidade: atual.garantiaUnidade,
+    itens: atual.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoInformado ? i.custoUnitario : null, numeroSerie: i.numeroSerie, garantiaValor: i.garantiaValor, garantiaUnidade: i.garantiaUnidade, garantiaMeses: i.garantiaMeses })),
     parcelas: atual.parcelas.map((p) => ({ dataVencimento: p.dataVencimento, valor: p.valor, formaPagamentoId: p.formaPagamentoId, observacoes: p.observacoes, parcelasCartao: p.parcelasCartao, creditoPagador: p.creditoPagador })),
   };
   const { situacaoId: _s, tipo: _t, ...resto } = body;

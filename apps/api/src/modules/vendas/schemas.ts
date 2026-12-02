@@ -23,6 +23,12 @@ export const itemSchema = z.object({
   custoUnitario: z.coerce.number().min(0).nullable().optional(),
   /** nº de série / IMEI (certificado de garantia) */
   numeroSerie: z.string().trim().max(120).nullable().optional(),
+  /** prazo deste item. Omitido = usa o prazo geral da venda ou, se a venda também não tiver, a regra antiga. */
+  garantiaValor: z.number().int().min(1).max(3650).nullable().optional(),
+  /** MESES (1 a 120) ou DIAS (1 a 3650) */
+  garantiaUnidade: z.enum(['MESES', 'DIAS']).nullable().optional(),
+  /** prazo em meses já confirmado. Mantido quando o PUT não manda um prazo novo. */
+  garantiaMeses: z.number().int().min(1).max(120).nullable().optional(),
   /** anúncio da vitrine da equipe de onde veio este item (docs/VITRINE-EQUIPE.md) */
   anuncioId: z.coerce.number().int().positive().nullable().optional(),
 });
@@ -68,6 +74,9 @@ export const vendaSchema = z.object({
   fretePorConta: z.coerce.number().int().default(9),
   quantidadeVolumes: z.coerce.number().int().min(0).default(0),
   pesoBruto: z.coerce.number().min(0).default(0),
+  /** prazo geral da venda (meses ou dias). Cada item pode ter o seu. */
+  garantiaValor: z.number().int().min(1).max(3650).nullable().optional(),
+  garantiaUnidade: z.enum(['MESES', 'DIAS']).nullable().optional(),
   itens: z.array(itemSchema).min(1, 'Informe ao menos um item'),
   parcelas: z.array(parcelaSchema).default([]),
 });

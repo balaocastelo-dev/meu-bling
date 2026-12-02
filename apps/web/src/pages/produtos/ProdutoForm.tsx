@@ -27,6 +27,7 @@ const vazio: Form = {
   estoqueMinimo: 0,
   controlaEstoque: true,
   garantiaDias: 90,
+  garantiaMeses: null,
   ativo: true,
   ncm: '',
   cest: '',
@@ -110,6 +111,7 @@ export default function ProdutoForm() {
             <Select className="xl:col-span-3" label="Categoria" value={form.categoriaId ?? ''} onChange={(e) => set('categoriaId', e.target.value ? Number(e.target.value) : null)} opcoes={(categorias ?? []).map((c) => ({ valor: c.id, rotulo: c.nome }))} placeholder="—" />
             <Input className="xl:col-span-1" label="Unidade" value={form.unidade} onChange={(e) => set('unidade', e.target.value.toUpperCase())} maxLength={6} />
             <Input className="xl:col-span-2" label="Garantia (dias)" type="number" min={0} value={form.garantiaDias} onChange={(e) => set('garantiaDias', Number(e.target.value))} />
+            <Input className="xl:col-span-2" label="Garantia sugerida (meses)" type="number" min={0} value={form.garantiaMeses ?? ''} onChange={(e) => set('garantiaMeses', e.target.value === '' ? null : Number(e.target.value))} ajuda="Vazio = usa a categoria ou o padrão da loja. Ex.: 12 numa máquina nova." />
             <Input className="sm:col-span-2 xl:col-span-8" label="Descrição curta" value={form.descricaoCurta ?? ''} onChange={(e) => set('descricaoCurta', e.target.value)} />
             <Input className="xl:col-span-4" label="URL da imagem" value={form.imagemUrl ?? ''} onChange={(e) => set('imagemUrl', e.target.value)} />
             <Textarea className="sm:col-span-2 xl:col-span-12" label="Descrição detalhada" rows={3} value={form.descricaoDetalhada ?? ''} onChange={(e) => set('descricaoDetalhada', e.target.value)} />
