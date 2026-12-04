@@ -105,7 +105,7 @@ function tags(xml: string, tag: string): string[] {
   return [...xml.matchAll(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g'))].map((m) => m[1]);
 }
 
-function main() {
+async function main() {
   console.log('Boleto com vencimento depois da emissão (caso COMEC)');
   const comec = montarXmlNfe(emp, nota({
     venda: {
@@ -194,6 +194,8 @@ function main() {
   verifica(somaItens === 10, 'XML: desconto global aparece nos itens e soma 10,00', vds);
   verifica(vds[vds.length - 1] === 10, 'XML: vDesc total = 10,00', vds[vds.length - 1]);
 
+  await testesInfCpl();
+
   if (falhas) {
     console.log(`\n${falhas} falha(s)`);
     process.exit(1);
@@ -202,3 +204,70 @@ function main() {
 }
 
 main();
+
+async function testesInfCpl() {
+  const { INF_CPL_PADRAO, montarInfCpl } = await import('../src/integracoes/fiscal/xml.js');
+  const { gerarDanfe } = await import('../src/integracoes/fiscal/danfe.js');
+  console.log('Texto padrão no fim do infCpl');
+  const xml = montarXmlNfe(emp, nota({
+    venda: {
+      id: 7890,
+      numero: 25322,
+      parcelas: [{ dataVencimento: new Date('2026-12-09T15:00:00.000Z'), valor: 41143 }],
+    },
+  })).xml;
+  const inf = (xml.match(/<infCpl>([\s\S]*?)<\/infCpl>/) || [])[1] || '';
+  const esperado = 'Termo de fomento n. 142/2026* | Pedido de venda nº 25322 | ' + INF_CPL_PADRAO;
+  verifica(inf === esperado, 'infCpl = observação da nota + texto padrão', inf);
+  verifica(!inf.includes('\n') && !inf.includes('\r'), 'infCpl sem quebra de linha');
+  verifica(inf.length <= 5000, 'infCpl dentro de 5000 caracteres', inf.length);
+
+  const semObs = montarInfCpl('', undefined);
+  verifica(semObs === INF_CPL_PADRAO, 'sem observação, sai só o texto padrão');
+  const desligado = montarInfCpl('Termo de fomento n. 142/2026*', '');
+  verifica(desligado === 'Termo de fomento n. 142/2026*', 'configuração vazia não acrescenta o texto padrão', desligado);
+  const custom = montarInfCpl('Obs', 'Texto configurado');
+  verifica(custom === 'Obs | Texto configurado', 'usa o texto da configuração', custom);
+  const repetido = montarInfCpl('Obs | ' + INF_CPL_PADRAO, undefined);
+  verifica(repetido === 'Obs | ' + INF_CPL_PADRAO, 'não duplica o texto padrão', repetido);
+  const quebra = montarInfCpl('Linha 1\nLinha 2', undefined);
+  verifica(!quebra.includes('\n') && quebra.startsWith('Linha 1 Linha 2 | '), 'quebra de linha vira espaço', quebra);
+
+  console.log('DANFE com o texto padrão');
+  const itens = [
+    item(1, 19996, 351.62),
+    item(2, 11288.44, 198.5),
+    item(3, 3499, 61.53),
+    item(4, 3999, 70.32),
+    item(5, 599, 10.53),
+    item(6, 899, 15.81),
+    item(7, 1599, 28.13),
+  ];
+  const pdf = await gerarDanfe(emp, nota({
+    situacao: 'AUTORIZADA',
+    chave: '35261234397947000108550040000022991054350398',
+    protocolo: '135265326294107',
+    itens,
+    venda: { id: 7890, numero: 25322, parcelas: [{ dataVencimento: new Date('2026-12-09T15:00:00.000Z'), valor: 41143 }] },
+  } as any));
+  const textoPdf = pdf.toString('latin1');
+  const paginas = (() => {
+    const m = textoPdf.match(/\/Type\s*\/Pages[^>]*\/Count\s+(\d+)/);
+    if (m) return Number(m[1]);
+    return (textoPdf.match(/\/Type\s*\/Page[^s]/g) || []).length;
+  })();
+  verifica(paginas === 1, 'DANFE da nota COMEC com 7 itens e texto padrão cabe em 1 folha A4', paginas);
+  const { execSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  fs.writeFileSync('/tmp/danfe-comec-teste.pdf', pdf);
+  let extraido = '';
+  try {
+    extraido = execSync('pdftotext -layout /tmp/danfe-comec-teste.pdf -', { encoding: 'utf8' });
+  } catch (e) {
+    extraido = '';
+  }
+  const plano = extraido.replace(/\s+/g, ' ');
+  verifica(plano.includes('Termo de fomento n. 142/2026*'), 'DANFE mostra a observação da nota');
+  verifica(plano.includes('Mercado Envios'), 'DANFE mostra o fim do texto padrão', plano.slice(-400));
+  verifica(plano.includes('maior REDE de lojas'), 'DANFE mostra o começo do texto padrão');
+}

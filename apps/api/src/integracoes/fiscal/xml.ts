@@ -20,6 +20,8 @@ export type NotaCompleta = NotaFiscal & {
     }[];
   } | null;
   os?: { id: number; numero: number } | null;
+  /** Texto padrão das informações complementares (configuração fiscal.infCplPadrao). undefined = usa o padrão do código; '' = não acrescenta. */
+  infCplPadrao?: string | null;
 };
 
 const HOMOLOG_DEST = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL';
@@ -182,6 +184,43 @@ export function pagamentoAPrazo(parcelas: ParcelaCobranca[], diaEmissao: string)
   return parcelas.some((p) => p.vencimento > diaEmissao);
 }
 
+
+export const CHAVE_INF_CPL_PADRAO = 'fiscal.infCplPadrao';
+
+/** Texto que entra no fim das informações complementares de toda NF-e, salvo outra configuração. */
+export const INF_CPL_PADRAO =
+  'Balão da Informática, a maior REDE de lojas de informática do país. Presente em mais de 50 cidades | Mais de 500 funcionários pelo Brasil | Estoque nos principais pólos Logísticos do País | Parceria com as melhores empresas de Logísticas do país - Sedex, Jadlog, Melhor envio, Mercado Envios';
+
+function umaLinha(v: unknown): string {
+  return String(v ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001f]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Informações complementares: observação da nota primeiro, texto padrão no fim.
+ * Sem quebra de linha. Não repete o texto padrão se ele já estiver na observação.
+ * padraoConfig undefined/null usa INF_CPL_PADRAO; string vazia desliga o texto padrão.
+ */
+export function montarInfCpl(especifica: string | null | undefined, padraoConfig?: string | null, extras: (string | null | undefined)[] = []): string {
+  const partes: string[] = [];
+  const push = (v: string) => {
+    const s = umaLinha(v);
+    if (!s) return;
+    if (partes.some((p) => p.includes(s))) return;
+    partes.push(s);
+  };
+  push(especifica || '');
+  for (const e of extras) push(e || '');
+  const padrao = padraoConfig === undefined || padraoConfig === null ? INF_CPL_PADRAO : umaLinha(padraoConfig);
+  if (padrao && !partes.some((p) => p.includes(padrao))) partes.push(padrao);
+  let texto = partes.join(' | ');
+  if (texto.length > 5000) texto = texto.slice(0, 5000).trim();
+  return texto;
+}
+
 export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: string | null; cscId?: string | null } = {}): XmlMontado {
   if (!emp.uf || !emp.codigoMunicipio || !emp.cnpj) throw new AppError('Complete os dados da empresa (UF, município IBGE, CNPJ) em Configurações → Empresa.', 422, 'EMPRESA_INCOMPLETA');
   if (!emp.ie && emp.crt !== 1) throw new AppError('Inscrição Estadual da empresa não informada.', 422, 'EMPRESA_INCOMPLETA');
@@ -306,7 +345,8 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
   const xPag = tPag === '99' ? `<xPag>${t(descricaoPagamentoOutros(nota), 60)}</xPag>` : '';
   const pag = `<pag><detPag><indPag>${indPag}</indPag><tPag>${tPag}</tPag>${xPag}<vPag>${d2(vNF)}</vPag></detPag></pag>`;
 
-  const infAdic = nota.informacoesComplementares ? `<infAdic><infCpl>${t(nota.informacoesComplementares, 5000)}</infCpl></infAdic>` : '';
+  const textoInfCpl = montarInfCpl(nota.informacoesComplementares, nota.infCplPadrao);
+  const infAdic = textoInfCpl ? `<infAdic><infCpl>${t(textoInfCpl, 5000)}</infCpl></infAdic>` : '';
 
   const infNFe = `<infNFe Id="NFe${chave}" versao="4.00">${ide}${emit}${xDest}${det}${total}${transp}${cobr}${pag}${infAdic}</infNFe>`;
 

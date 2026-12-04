@@ -135,7 +135,7 @@ async function main() {
   verifica(avista.includes('<indPag>0</indPag>'), 'indPag 0 à vista');
   verifica(avista.includes('<tPag>99</tPag>'), 'tPag 99');
   verifica(avista.includes('<xPag>Link de pagamento Mercado Pago</xPag>'), 'xPag descreve o link do Mercado Pago');
-  verifica(avista.includes('<infCpl>FAPESP, nº 2026/00783-5 | Pedido de venda nº 25268</infCpl>'), 'observação FAPESP permanece');
+  verifica(avista.includes('<infCpl>FAPESP, nº 2026/00783-5 | Pedido de venda nº 25268 | Balão da Informática'), 'observação FAPESP permanece e o texto padrão vem depois');
 
   console.log('Pagamento a prazo (boleto tPag 15)');
   const prazo = montarXmlNfe(emp, notaBase({

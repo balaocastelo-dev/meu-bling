@@ -5,7 +5,7 @@ import PDFDocument from 'pdfkit';
 import bwipjs from 'bwip-js';
 import QRCode from 'qrcode';
 import type { Empresa } from '@prisma/client';
-import type { NotaCompleta } from './xml.js';
+import { montarInfCpl, type NotaCompleta } from './xml.js';
 import { formatarChave } from './chave.js';
 import { logoParaPdf } from '../../modules/comum/logo.js';
 import { nomeArquivoDanfe } from '../../modules/comum/nome-arquivo.js';
@@ -175,11 +175,23 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
   doc.font('Helvetica-Bold').fontSize(7).text('DADOS ADICIONAIS', x0, y);
   y += 9;
   const pedido = nota.venda ? `Pedido de venda nº ${nota.venda.numero}` : '';
-  const jaTemPedido = pedido && (nota.informacoesComplementares || '').includes(pedido);
-  const infAd = [nota.informacoesComplementares || '', homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '', jaTemPedido ? '' : pedido, nota.os ? `Ordem de serviço nº ${nota.os.numero}` : ''].filter(Boolean).join('\n');
-  box(x0, y, W * 0.7, 60, 'Informações complementares', '');
-  doc.font('Helvetica').fontSize(6.5).text(infAd, x0 + 2, y + 10, { width: W * 0.7 - 4, height: 48 });
-  box(x0 + W * 0.7, y, W * 0.3, 60, 'Reservado ao fisco', '');
+  const infAd = montarInfCpl(nota.informacoesComplementares, nota.infCplPadrao, [
+    homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '',
+    pedido,
+    nota.os ? `Ordem de serviço nº ${nota.os.numero}` : '',
+  ]);
+  const larguraInf = W * 0.7 - 4;
+  doc.font('Helvetica').fontSize(6.5);
+  const alturaTexto = doc.heightOfString(infAd || ' ', { width: larguraInf });
+  const alturaCaixa = Math.max(60, Math.ceil(alturaTexto + 14));
+  const limitePagina = 841.89 - margem;
+  if (y + alturaCaixa > limitePagina) {
+    doc.addPage();
+    y = margem;
+  }
+  box(x0, y, W * 0.7, alturaCaixa, 'Informações complementares', '');
+  doc.font('Helvetica').fontSize(6.5).text(infAd, x0 + 2, y + 10, { width: larguraInf });
+  box(x0 + W * 0.7, y, W * 0.3, alturaCaixa, 'Reservado ao fisco', '');
 
   if (cancelada) {
     doc.save().rotate(-30, { origin: [297, 420] }).font('Helvetica-Bold').fontSize(60).fillColor('#dc2626').opacity(0.35).text('CANCELADA', 100, 380, { width: 400, align: 'center' }).restore();
