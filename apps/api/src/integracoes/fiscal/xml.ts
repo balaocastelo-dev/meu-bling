@@ -10,7 +10,11 @@ import { AppError } from '../../lib/errors.js';
 export type NotaCompleta = NotaFiscal & {
   itens: NotaFiscalItem[];
   contato: Contato | null;
-  venda?: { id: number; numero: number } | null;
+  venda?: {
+    id: number;
+    numero: number;
+    parcelas?: { formaPagamento?: { nome: string; tipo: string; codigoFiscal: string } | null }[];
+  } | null;
   os?: { id: number; numero: number } | null;
 };
 
@@ -107,6 +111,16 @@ export const URL_QRCODE: Record<string, { 1: string; 2: string; consulta1: strin
   PR: { 1: 'http://www.fazenda.pr.gov.br/nfce/qrcode', 2: 'http://www.fazenda.pr.gov.br/nfce/qrcode', consulta1: 'http://www.fazenda.pr.gov.br/nfce/consulta', consulta2: 'http://www.fazenda.pr.gov.br/nfce/consulta' },
   RJ: { 1: 'http://www4.fazenda.rj.gov.br/consultaNFCe/QRCode', 2: 'http://www4.fazenda.rj.gov.br/consultaNFCe/QRCode', consulta1: 'http://www4.fazenda.rj.gov.br/consultaNFCe/QRCode', consulta2: 'http://www4.fazenda.rj.gov.br/consultaNFCe/QRCode' },
 };
+
+
+/** Descrição exigida em xPag quando tPag=99 (outros). */
+export function descricaoPagamentoOutros(nota: NotaCompleta): string {
+  const formas = (nota.venda?.parcelas || []).map((p) => p.formaPagamento).filter((f): f is { nome: string; tipo: string; codigoFiscal: string } => !!f);
+  const nome = formas.map((f) => f.nome).find((n) => n && n.trim());
+  if (nome && /mercado\s*pago/i.test(nome)) return 'Link de pagamento Mercado Pago';
+  if (nome && nome.trim()) return nome.trim().slice(0, 60);
+  return 'Outros';
+}
 
 export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: string | null; cscId?: string | null } = {}): XmlMontado {
   if (!emp.uf || !emp.codigoMunicipio || !emp.cnpj) throw new AppError('Complete os dados da empresa (UF, município IBGE, CNPJ) em Configurações → Empresa.', 422, 'EMPRESA_INCOMPLETA');
@@ -216,9 +230,14 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
   const transp = `<transp><modFrete>${nfce ? 9 : nota.fretePorConta ?? 9}</modFrete></transp>`;
 
   // ---- cobrança (NF-e) e pagamento
-  const cobr = !nfce ? `<cobr><fat><nFat>${String(nota.numero).padStart(9, '0')}</nFat><vOrig>${d2(vNF)}</vOrig><vDesc>0.00</vDesc><vLiq>${d2(vNF)}</vLiq></fat><dup><nDup>001</nDup><dVenc>${dhEmi.slice(0, 10)}</dVenc><vDup>${d2(vNF)}</vDup></dup></cobr>` : '';
+  // À vista (indPag=0): a SEFAZ rejeita 853 se vier <cobr>. Cobrança só no pagamento a prazo.
   const tPag = (nota.formaPagamentoFiscal || '99').padStart(2, '0');
-  const pag = `<pag><detPag><indPag>${['15', '05'].includes(tPag) ? 1 : 0}</indPag><tPag>${tPag}</tPag><vPag>${d2(vNF)}</vPag></detPag></pag>`;
+  const indPag = ['15', '05'].includes(tPag) ? 1 : 0;
+  const cobr = !nfce && indPag === 1
+    ? `<cobr><fat><nFat>${String(nota.numero).padStart(9, '0')}</nFat><vOrig>${d2(vNF)}</vOrig><vDesc>0.00</vDesc><vLiq>${d2(vNF)}</vLiq></fat><dup><nDup>001</nDup><dVenc>${dhEmi.slice(0, 10)}</dVenc><vDup>${d2(vNF)}</vDup></dup></cobr>`
+    : '';
+  const xPag = tPag === '99' ? `<xPag>${t(descricaoPagamentoOutros(nota), 60)}</xPag>` : '';
+  const pag = `<pag><detPag><indPag>${indPag}</indPag><tPag>${tPag}</tPag>${xPag}<vPag>${d2(vNF)}</vPag></detPag></pag>`;
 
   const infAdic = nota.informacoesComplementares ? `<infAdic><infCpl>${t(nota.informacoesComplementares, 5000)}</infCpl></infAdic>` : '';
 

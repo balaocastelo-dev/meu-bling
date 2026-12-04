@@ -36,10 +36,12 @@ function pdfParaBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
 
 /** DANFE A4 para NF-e (modelo 55). */
 export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margin: 20, info: { Title: nomeArquivoDanfe(nota).replace(/\.pdf$/i, '') } });
-  const W = 595.28 - 40; // largura útil
-  const x0 = 20;
-  let y = 20;
+  // ~4 mm (4 * 72 / 25.4 ≈ 11.34 pt)
+  const margem = 11.34;
+  const doc = new PDFDocument({ size: 'A4', margin: margem, info: { Title: nomeArquivoDanfe(nota).replace(/\.pdf$/i, '') } });
+  const W = 595.28 - 2 * margem; // largura útil
+  const x0 = margem;
+  let y = margem;
   const dest = nota.contato;
   const cancelada = nota.situacao === 'CANCELADA';
   const homolog = nota.ambiente === 2;
@@ -160,7 +162,7 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
   for (const it of nota.itens) {
     const alturaDesc = doc.heightOfString(it.descricao, { width: cols[1].w * W - 4 });
     const h = Math.max(12, alturaDesc + 4);
-    if (y + h > 760) { doc.addPage(); y = 20; }
+    if (y + h > 841.89 - margem) { doc.addPage(); y = margem; }
     doc.rect(x0, y, W, h).lineWidth(0.3).stroke();
     cx = x0;
     const vals = [it.codigo, it.descricao, it.ncm, it.csosn || it.cst || '', it.cfop, it.unidade, it.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 4 }), moeda(it.valorUnitario), moeda(it.valorTotal), moeda(it.icmsBase), moeda(it.icmsValor)];
@@ -172,7 +174,9 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
   // ---- Dados adicionais
   doc.font('Helvetica-Bold').fontSize(7).text('DADOS ADICIONAIS', x0, y);
   y += 9;
-  const infAd = [nota.informacoesComplementares || '', homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '', nota.venda ? `Pedido de venda nº ${nota.venda.numero}` : '', nota.os ? `Ordem de serviço nº ${nota.os.numero}` : ''].filter(Boolean).join('\n');
+  const pedido = nota.venda ? `Pedido de venda nº ${nota.venda.numero}` : '';
+  const jaTemPedido = pedido && (nota.informacoesComplementares || '').includes(pedido);
+  const infAd = [nota.informacoesComplementares || '', homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '', jaTemPedido ? '' : pedido, nota.os ? `Ordem de serviço nº ${nota.os.numero}` : ''].filter(Boolean).join('\n');
   box(x0, y, W * 0.7, 60, 'Informações complementares', '');
   doc.font('Helvetica').fontSize(6.5).text(infAd, x0 + 2, y + 10, { width: W * 0.7 - 4, height: 48 });
   box(x0 + W * 0.7, y, W * 0.3, 60, 'Reservado ao fisco', '');

@@ -16,7 +16,13 @@ const INCLUDE_NOTA = {
   itens: { orderBy: { numeroItem: 'asc' as const } },
   contato: true,
   eventos: { orderBy: { data: 'desc' as const } },
-  venda: { select: { id: true, numero: true } },
+  venda: {
+    select: {
+      id: true,
+      numero: true,
+      parcelas: { select: { formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
+    },
+  },
   os: { select: { id: true, numero: true } },
 };
 
