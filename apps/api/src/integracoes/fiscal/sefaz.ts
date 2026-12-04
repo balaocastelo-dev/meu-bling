@@ -11,7 +11,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
-import type { CertificadoA1 } from './certificado.js';
+import { criarAgenteTls, type CertificadoA1 } from './certificado.js';
 import { env } from '../../lib/env.js';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
@@ -70,15 +70,12 @@ export async function urlServico(uf: string, modelo: 55 | 65, ambiente: 1 | 2, s
 function agenteTls(cert: CertificadoA1): https.Agent {
   const caPath = path.join(env.STORAGE_DIR, 'ca-icpbrasil.pem');
   const temCa = fs.existsSync(caPath);
-  return new https.Agent({
-    pfx: cert.pfx,
-    passphrase: cert.senha,
-    // A cadeia ICP-Brasil não vem no Node por padrão. Se o arquivo storage/ca-icpbrasil.pem existir, validamos a cadeia;
-    // caso contrário, a verificação do certificado do servidor é desativada (comportamento comum em emissores).
+  // A cadeia ICP-Brasil não vem no Node por padrão. Se o arquivo storage/ca-icpbrasil.pem existir, validamos a cadeia;
+  // caso contrário, a verificação do certificado do servidor é desativada (comportamento comum em emissores).
+  // O certificado do cliente sai de criarAgenteTls: PFX quando o Node abre, PEM quando a cifra é legada.
+  return criarAgenteTls(cert, {
     ca: temCa ? fs.readFileSync(caPath) : undefined,
     rejectUnauthorized: temCa,
-    keepAlive: false,
-    minVersion: 'TLSv1.2',
   });
 }
 

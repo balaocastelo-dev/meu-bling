@@ -48,6 +48,7 @@ function portaLivre(): Promise<number> {
 async function main() {
   const inicio = Date.now();
   rodar('Nomes de arquivo dos PDFs e das impressões', NPX, ['tsx', 'testes/nome-arquivo.ts']);
+  rodar('Certificado A1: PFX legado (RC2/3DES) e PFX moderno (AES) abrem para o TLS e para a assinatura', NPX, ['tsx', 'testes/certificado-pfx.ts']);
   rodar('Prazo de garantia: data (meses, dias, virada e bissexto) e venda antiga', NPX, ['tsx', 'testes/garantia-prazo.ts']);
   if (!RAPIDO) {
     rodar('Tipos da API (TypeScript)', NPX, ['tsc', '-p', 'tsconfig.json', '--noEmit']);
