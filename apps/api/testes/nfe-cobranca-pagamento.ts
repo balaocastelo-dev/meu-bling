@@ -138,7 +138,10 @@ async function main() {
   verifica(avista.includes('<infCpl>FAPESP, nº 2026/00783-5 | Pedido de venda nº 25268</infCpl>'), 'observação FAPESP permanece');
 
   console.log('Pagamento a prazo (boleto tPag 15)');
-  const prazo = montarXmlNfe(emp, notaBase({ formaPagamentoFiscal: '15' })).xml;
+  const prazo = montarXmlNfe(emp, notaBase({
+    formaPagamentoFiscal: '15',
+    venda: { id: 7809, numero: 25268, parcelas: [{ dataVencimento: new Date('2026-12-09T15:00:00.000Z'), valor: 1230 }] },
+  })).xml;
   verifica(prazo.includes('<cobr>'), 'a prazo inclui bloco <cobr>');
   verifica(prazo.includes('<dup>'), 'a prazo inclui duplicata');
   verifica(prazo.includes('<indPag>1</indPag>'), 'indPag 1 a prazo');

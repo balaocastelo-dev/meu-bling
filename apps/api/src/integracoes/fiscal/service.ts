@@ -20,7 +20,7 @@ const INCLUDE_NOTA = {
     select: {
       id: true,
       numero: true,
-      parcelas: { select: { formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
+      parcelas: { select: { dataVencimento: true, valor: true, formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
     },
   },
   os: { select: { id: true, numero: true } },
