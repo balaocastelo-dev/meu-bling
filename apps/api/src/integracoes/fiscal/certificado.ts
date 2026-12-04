@@ -2,7 +2,14 @@
  * Certificado digital A1 (.pfx / .p12) — leitura, validação e extração
  * da chave privada e do certificado em PEM (usados na assinatura do XML e
  * na conexão TLS mútua com a SEFAZ).
+ *
+ * PFX antigo de A1 (Windows / ICP-Brasil) costuma cifrar a chave com 3DES e
+ * o certificado com RC2-40. O OpenSSL 3 do Node recusa esse arquivo
+ * ("Unsupported PKCS12 PFX data"). A leitura continua no node-forge e, se o
+ * Node não abrir o PFX, o TLS usa a chave e a cadeia em PEM.
  */
+import https from 'node:https';
+import tls from 'node:tls';
 import forge from 'node-forge';
 import { prisma } from '../../lib/prisma.js';
 import { decrypt } from '../../lib/crypto.js';
@@ -13,12 +20,19 @@ export interface CertificadoA1 {
   senha: string;
   chavePrivadaPem: string;
   certificadoPem: string;
+  /** titular e intermediários, em PEM, para o handshake quando o PFX é legado */
+  cadeiaPem: string;
   /** certificado sem cabeçalhos/quebras (vai dentro de <X509Certificate>) */
   certificadoBase64: string;
   nome: string; // CN
   cnpj: string | null;
   validade: Date;
   inicio: Date;
+  /**
+   * 'pfx' quando o OpenSSL do Node abre o arquivo (AES moderno).
+   * 'pem' quando o PFX usa cifra legada e o TLS precisa da chave e da cadeia.
+   */
+  formatoTls: 'pfx' | 'pem';
 }
 
 export function lerPfx(pfx: Buffer, senha: string): CertificadoA1 {
@@ -53,18 +67,74 @@ export function lerPfx(pfx: Buffer, senha: string): CertificadoA1 {
   const cnpjMatch = String(cn).match(/(\d{14})/);
   const certificadoPem = forge.pki.certificateToPem(titular);
   const certificadoBase64 = certificadoPem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '');
+  const chavePrivadaPem = forge.pki.privateKeyToPem(keyBag.key as forge.pki.rsa.PrivateKey);
+  const cadeiaPem = montarCadeiaPem(titular, certs);
 
   return {
     pfx,
     senha,
-    chavePrivadaPem: forge.pki.privateKeyToPem(keyBag.key as forge.pki.rsa.PrivateKey),
+    chavePrivadaPem,
     certificadoPem,
+    cadeiaPem,
     certificadoBase64,
     nome: String(cn),
     cnpj: cnpjMatch ? cnpjMatch[1] : null,
     validade: titular.validity.notAfter,
     inicio: titular.validity.notBefore,
+    formatoTls: escolherFormatoTls(pfx, senha, chavePrivadaPem, cadeiaPem),
   };
+}
+
+/** Titular primeiro, depois os intermediários que vieram no PFX, sem repetir. */
+function montarCadeiaPem(titular: forge.pki.Certificate, certs: forge.pki.Certificate[]): string {
+  const vistos = new Set<string>();
+  const partes: string[] = [];
+  const acrescentar = (cert: forge.pki.Certificate) => {
+    const pem = forge.pki.certificateToPem(cert);
+    const id = pem.replace(/\s+/g, '');
+    if (vistos.has(id)) return;
+    vistos.add(id);
+    partes.push(pem.endsWith('\n') ? pem : `${pem}\n`);
+  };
+  acrescentar(titular);
+  for (const cert of certs) acrescentar(cert);
+  return partes.join('');
+}
+
+/**
+ * Tenta o PFX no OpenSSL do Node. Se ele recusar (cifra RC2-40 / 3DES, ou
+ * qualquer outro PKCS#12 que o Node não abre), confere que a chave e a
+ * cadeia em PEM servem para o TLS e segue por esse caminho.
+ */
+function escolherFormatoTls(pfx: Buffer, senha: string, chavePem: string, cadeiaPem: string): 'pfx' | 'pem' {
+  try {
+    tls.createSecureContext({ pfx, passphrase: senha });
+    return 'pfx';
+  } catch {
+    try {
+      tls.createSecureContext({ key: chavePem, cert: cadeiaPem });
+    } catch {
+      throw new AppError('Não foi possível preparar o certificado A1 para a conexão com a SEFAZ.', 422, 'CERT_INVALIDO');
+    }
+    return 'pem';
+  }
+}
+
+/** Material que o https.Agent usa. PFX moderno segue em pfx; legado vai em PEM. */
+export function opcoesTlsCliente(cert: CertificadoA1): { pfx: Buffer; passphrase: string } | { key: string; cert: string } {
+  if (cert.formatoTls === 'pfx') return { pfx: cert.pfx, passphrase: cert.senha };
+  return { key: cert.chavePrivadaPem, cert: cert.cadeiaPem };
+}
+
+/** Agente da conexão mútua com a SEFAZ (status, autorização, consulta, evento, inutilização). */
+export function criarAgenteTls(cert: CertificadoA1, opcoes: { ca?: Buffer; rejectUnauthorized: boolean }): https.Agent {
+  return new https.Agent({
+    ...opcoesTlsCliente(cert),
+    ca: opcoes.ca,
+    rejectUnauthorized: opcoes.rejectUnauthorized,
+    keepAlive: false,
+    minVersion: 'TLSv1.2',
+  });
 }
 
 /** Carrega o certificado salvo na Empresa (criptografado) e valida vigência. */
