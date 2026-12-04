@@ -3,6 +3,7 @@
  * Se todas vencem no dia da emissão ou antes, é à vista: indPag=0 e sem <cobr>.
  * Desconto global é rateado nos itens, com os centavos que sobram no último.
  */
+import zlib from 'node:zlib';
 import { descontosDosItens, montarXmlNfe, type NotaCompleta } from '../src/integracoes/fiscal/xml.js';
 
 let falhas = 0;
@@ -205,6 +206,32 @@ async function main() {
 
 main();
 
+
+/** Lê o texto do PDF gerado pelo PDFKit (strings hex nos streams Flate), sem depender do pdftotext. */
+function textoDoPdf(pdf: Buffer): string {
+  const partes: string[] = [];
+  let idx = 0;
+  while (true) {
+    const i = pdf.indexOf('stream', idx);
+    if (i < 0) break;
+    const j = pdf.indexOf('endstream', i);
+    if (j < 0) break;
+    let data = pdf.subarray(i + 6, j);
+    if (data[0] === 0x0d && data[1] === 0x0a) data = data.subarray(2);
+    else if (data[0] === 0x0a) data = data.subarray(1);
+    try {
+      const dec = zlib.inflateSync(data).toString('latin1');
+      for (const m of dec.matchAll(/<([0-9A-Fa-f]+)>/g)) {
+        if (m[1].length % 2 === 0) partes.push(Buffer.from(m[1], 'hex').toString('latin1'));
+      }
+    } catch {
+      /* stream que não é conteúdo de texto */
+    }
+    idx = j + 9;
+  }
+  return partes.join('');
+}
+
 async function testesInfCpl() {
   const { INF_CPL_PADRAO, montarInfCpl } = await import('../src/integracoes/fiscal/xml.js');
   const { gerarDanfe } = await import('../src/integracoes/fiscal/danfe.js');
@@ -257,16 +284,7 @@ async function testesInfCpl() {
     return (textoPdf.match(/\/Type\s*\/Page[^s]/g) || []).length;
   })();
   verifica(paginas === 1, 'DANFE da nota COMEC com 7 itens e texto padrão cabe em 1 folha A4', paginas);
-  const { execSync } = await import('node:child_process');
-  const fs = await import('node:fs');
-  fs.writeFileSync('/tmp/danfe-comec-teste.pdf', pdf);
-  let extraido = '';
-  try {
-    extraido = execSync('pdftotext -layout /tmp/danfe-comec-teste.pdf -', { encoding: 'utf8' });
-  } catch (e) {
-    extraido = '';
-  }
-  const plano = extraido.replace(/\s+/g, ' ');
+  const plano = textoDoPdf(pdf);
   verifica(plano.includes('Termo de fomento n. 142/2026*'), 'DANFE mostra a observação da nota');
   verifica(plano.includes('Mercado Envios'), 'DANFE mostra o fim do texto padrão', plano.slice(-400));
   verifica(plano.includes('maior REDE de lojas'), 'DANFE mostra o começo do texto padrão');
