@@ -10,7 +10,7 @@ import { AppError, NotFound } from '../../lib/errors.js';
 import { eventos } from '../../core/eventos.js';
 import { obterProvedor } from './provedor.js';
 import { gerarDanfe, gerarDanfeNfce } from './danfe.js';
-import type { NotaCompleta } from './xml.js';
+import { CHAVE_INF_CPL_PADRAO, type NotaCompleta } from './xml.js';
 
 const INCLUDE_NOTA = {
   itens: { orderBy: { numeroItem: 'asc' as const } },
@@ -20,7 +20,7 @@ const INCLUDE_NOTA = {
     select: {
       id: true,
       numero: true,
-      parcelas: { select: { formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
+      parcelas: { select: { dataVencimento: true, valor: true, formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
     },
   },
   os: { select: { id: true, numero: true } },
@@ -29,7 +29,8 @@ const INCLUDE_NOTA = {
 export async function carregarNota(id: number): Promise<NotaCompleta & { eventos: any[] }> {
   const nota = await prisma.notaFiscal.findUnique({ where: { id }, include: INCLUDE_NOTA });
   if (!nota) throw new NotFound('Nota fiscal');
-  return nota as any;
+  const cfg = await prisma.configuracao.findUnique({ where: { chave: CHAVE_INF_CPL_PADRAO } }).catch(() => null);
+  return { ...(nota as any), infCplPadrao: cfg ? cfg.valor : undefined };
 }
 
 export async function empresa() {

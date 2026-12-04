@@ -13,9 +13,15 @@ export type NotaCompleta = NotaFiscal & {
   venda?: {
     id: number;
     numero: number;
-    parcelas?: { formaPagamento?: { nome: string; tipo: string; codigoFiscal: string } | null }[];
+    parcelas?: {
+      dataVencimento?: Date | string | null;
+      valor?: number | null;
+      formaPagamento?: { nome: string; tipo: string; codigoFiscal: string } | null;
+    }[];
   } | null;
   os?: { id: number; numero: number } | null;
+  /** Texto padrão das informações complementares (configuração fiscal.infCplPadrao). undefined = usa o padrão do código; '' = não acrescenta. */
+  infCplPadrao?: string | null;
 };
 
 const HOMOLOG_DEST = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL';
@@ -122,6 +128,99 @@ export function descricaoPagamentoOutros(nota: NotaCompleta): string {
   return 'Outros';
 }
 
+
+const centavos = (v: number) => Math.round((v || 0) * 100);
+
+/** Data AAAA-MM-DD no fuso de Brasília. */
+export function dataBrasilia(d: Date | string): string {
+  const dt = d instanceof Date ? d : new Date(d);
+  const local = new Date(dt.getTime() - 3 * 3600 * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${local.getUTCFullYear()}-${p(local.getUTCMonth() + 1)}-${p(local.getUTCDate())}`;
+}
+
+/**
+ * Descontos dos itens para o XML.
+ * Se a nota tem desconto maior que a soma dos descontos dos itens (desconto global da venda),
+ * rateia a diferença proporcionalmente ao valor do item; os centavos que sobram vão no último item.
+ * Se os itens já trazem o rateio, não soma de novo.
+ */
+export function descontosDosItens(itens: { valorTotal: number; desconto?: number | null }[], descontoNota: number): number[] {
+  const atuais = itens.map((i) => Math.max(0, i.desconto || 0));
+  const somaAtual = atuais.reduce((s, v) => s + centavos(v), 0);
+  const alvo = centavos(descontoNota || 0);
+  const falta = alvo - somaAtual;
+  if (falta <= 0 || !itens.length) return atuais.map((v) => centavos(v) / 100);
+
+  const bases = itens.map((i) => Math.max(0, centavos(i.valorTotal)));
+  const somaBase = bases.reduce((s, v) => s + v, 0);
+  const extra = bases.map(() => 0);
+  if (somaBase <= 0) {
+    extra[extra.length - 1] = falta;
+  } else {
+    let usado = 0;
+    for (let i = 0; i < itens.length - 1; i++) {
+      extra[i] = Math.round((falta * bases[i]) / somaBase);
+      usado += extra[i];
+    }
+    extra[extra.length - 1] = falta - usado;
+  }
+  return atuais.map((v, i) => (centavos(v) + extra[i]) / 100);
+}
+
+export type ParcelaCobranca = { vencimento: string; valor: number };
+
+/** Parcelas da venda em ordem de vencimento. */
+export function parcelasOrdenadas(nota: NotaCompleta): ParcelaCobranca[] {
+  const lista = (nota.venda?.parcelas || [])
+    .filter((p) => p.dataVencimento)
+    .map((p) => ({ vencimento: dataBrasilia(p.dataVencimento as Date | string), valor: p.valor || 0 }));
+  lista.sort((a, b) => (a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0));
+  return lista;
+}
+
+/** À vista quando não há parcela com vencimento depois do dia da emissão. */
+export function pagamentoAPrazo(parcelas: ParcelaCobranca[], diaEmissao: string): boolean {
+  return parcelas.some((p) => p.vencimento > diaEmissao);
+}
+
+
+export const CHAVE_INF_CPL_PADRAO = 'fiscal.infCplPadrao';
+
+/** Texto que entra no fim das informações complementares de toda NF-e, salvo outra configuração. */
+export const INF_CPL_PADRAO =
+  'Balão da Informática, a maior REDE de lojas de informática do país. Presente em mais de 50 cidades | Mais de 500 funcionários pelo Brasil | Estoque nos principais pólos Logísticos do País | Parceria com as melhores empresas de Logísticas do país - Sedex, Jadlog, Melhor envio, Mercado Envios';
+
+function umaLinha(v: unknown): string {
+  return String(v ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001f]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Informações complementares: observação da nota primeiro, texto padrão no fim.
+ * Sem quebra de linha. Não repete o texto padrão se ele já estiver na observação.
+ * padraoConfig undefined/null usa INF_CPL_PADRAO; string vazia desliga o texto padrão.
+ */
+export function montarInfCpl(especifica: string | null | undefined, padraoConfig?: string | null, extras: (string | null | undefined)[] = []): string {
+  const partes: string[] = [];
+  const push = (v: string) => {
+    const s = umaLinha(v);
+    if (!s) return;
+    if (partes.some((p) => p.includes(s))) return;
+    partes.push(s);
+  };
+  push(especifica || '');
+  for (const e of extras) push(e || '');
+  const padrao = padraoConfig === undefined || padraoConfig === null ? INF_CPL_PADRAO : umaLinha(padraoConfig);
+  if (padrao && !partes.some((p) => p.includes(padrao))) partes.push(padrao);
+  let texto = partes.join(' | ');
+  if (texto.length > 5000) texto = texto.slice(0, 5000).trim();
+  return texto;
+}
+
 export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: string | null; cscId?: string | null } = {}): XmlMontado {
   if (!emp.uf || !emp.codigoMunicipio || !emp.cnpj) throw new AppError('Complete os dados da empresa (UF, município IBGE, CNPJ) em Configurações → Empresa.', 422, 'EMPRESA_INCOMPLETA');
   if (!emp.ie && emp.crt !== 1) throw new AppError('Inscrição Estadual da empresa não informada.', 422, 'EMPRESA_INCOMPLETA');
@@ -165,15 +264,17 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
 
   // ---- itens
   let vProd = 0, vDesc = 0, vTotTrib = 0, vICMS = 0, vBC = 0;
-  const det = nota.itens
-    .sort((a, b) => a.numeroItem - b.numeroItem)
+  const itensOrdenados = [...nota.itens].sort((a, b) => a.numeroItem - b.numeroItem);
+  const descontosItens = descontosDosItens(itensOrdenados, nota.valorDesconto || 0);
+  const det = itensOrdenados
     .map((it, idx) => {
       const n = idx + 1;
       const xProd = homolog && n === 1 && nfce ? HOMOLOG_PROD : t(it.descricao, 120);
       const gtin = dig(it.gtin);
       const ean = gtin && [8, 12, 13, 14].includes(gtin.length) ? gtin : 'SEM GTIN';
       vProd += it.valorTotal;
-      vDesc += it.desconto || 0;
+      const descontoItem = descontosItens[idx] || 0;
+      vDesc += descontoItem;
       vTotTrib += it.valorTributosAprox || 0;
       vICMS += it.icmsValor || 0;
       vBC += it.icmsBase || 0;
@@ -184,7 +285,7 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
         `<cProd>${t(it.codigo || String(it.produtoId || n), 60)}</cProd><cEAN>${ean}</cEAN><xProd>${xProd}</xProd><NCM>${ncm}</NCM>${tagOpc('CEST', dig(it.cest))}<CFOP>${cfop}</CFOP>` +
         `<uCom>${t(it.unidade || 'UN', 6)}</uCom><qCom>${d4(it.quantidade)}</qCom><vUnCom>${(Math.round(it.valorUnitario * 1e10) / 1e10).toFixed(10)}</vUnCom><vProd>${d2(it.valorTotal)}</vProd>` +
         `<cEANTrib>${ean}</cEANTrib><uTrib>${t(it.unidade || 'UN', 6)}</uTrib><qTrib>${d4(it.quantidade)}</qTrib><vUnTrib>${(Math.round(it.valorUnitario * 1e10) / 1e10).toFixed(10)}</vUnTrib>` +
-        (it.desconto ? `<vDesc>${d2(it.desconto)}</vDesc>` : '') +
+        (descontoItem ? `<vDesc>${d2(descontoItem)}</vDesc>` : '') +
         `<indTot>1</indTot></prod>` +
         `<imposto>` +
         (it.valorTributosAprox ? `<vTotTrib>${d2(it.valorTributosAprox)}</vTotTrib>` : '') +
@@ -200,10 +301,9 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
 
   const vFrete = nota.valorFrete || 0;
   const vOutro = nota.valorOutras || 0;
-  const vDescNota = (nota.valorDesconto || 0) + vDesc - (nota.valorDesconto ? vDesc : 0); // se a nota tem desconto global usa ele; senão soma dos itens
-  const vDescTotal = nota.valorDesconto ? nota.valorDesconto : vDesc;
+  // O total do desconto é a soma do que foi para os itens (inclui o rateio do desconto global).
+  const vDescTotal = Math.round(vDesc * 100) / 100;
   const vNF = Math.round((vProd - vDescTotal + vFrete + vOutro) * 100) / 100;
-  void vDescNota;
 
   // ---- ide
   const dhEmi = fmtDataHora(dataEmissao);
@@ -230,16 +330,23 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
   const transp = `<transp><modFrete>${nfce ? 9 : nota.fretePorConta ?? 9}</modFrete></transp>`;
 
   // ---- cobrança (NF-e) e pagamento
-  // À vista (indPag=0): a SEFAZ rejeita 853 se vier <cobr>. Cobrança só no pagamento a prazo.
+  // À vista (indPag=0): a SEFAZ rejeita 853 se vier <cobr>, e também se a duplicata vencer no dia da emissão.
+  // A prazo: uma <dup> por parcela da venda, com o vencimento e o valor da parcela.
   const tPag = (nota.formaPagamentoFiscal || '99').padStart(2, '0');
-  const indPag = ['15', '05'].includes(tPag) ? 1 : 0;
+  const diaEmissao = dhEmi.slice(0, 10);
+  const parcelas = parcelasOrdenadas(nota);
+  const indPag = pagamentoAPrazo(parcelas, diaEmissao) ? 1 : 0;
+  const dups = parcelas
+    .map((p, i) => `<dup><nDup>${String(i + 1).padStart(3, '0')}</nDup><dVenc>${p.vencimento}</dVenc><vDup>${d2(p.valor)}</vDup></dup>`)
+    .join('');
   const cobr = !nfce && indPag === 1
-    ? `<cobr><fat><nFat>${String(nota.numero).padStart(9, '0')}</nFat><vOrig>${d2(vNF)}</vOrig><vDesc>0.00</vDesc><vLiq>${d2(vNF)}</vLiq></fat><dup><nDup>001</nDup><dVenc>${dhEmi.slice(0, 10)}</dVenc><vDup>${d2(vNF)}</vDup></dup></cobr>`
+    ? `<cobr><fat><nFat>${String(nota.numero).padStart(9, '0')}</nFat><vOrig>${d2(vNF)}</vOrig><vDesc>0.00</vDesc><vLiq>${d2(vNF)}</vLiq></fat>${dups}</cobr>`
     : '';
   const xPag = tPag === '99' ? `<xPag>${t(descricaoPagamentoOutros(nota), 60)}</xPag>` : '';
   const pag = `<pag><detPag><indPag>${indPag}</indPag><tPag>${tPag}</tPag>${xPag}<vPag>${d2(vNF)}</vPag></detPag></pag>`;
 
-  const infAdic = nota.informacoesComplementares ? `<infAdic><infCpl>${t(nota.informacoesComplementares, 5000)}</infCpl></infAdic>` : '';
+  const textoInfCpl = montarInfCpl(nota.informacoesComplementares, nota.infCplPadrao);
+  const infAdic = textoInfCpl ? `<infAdic><infCpl>${t(textoInfCpl, 5000)}</infCpl></infAdic>` : '';
 
   const infNFe = `<infNFe Id="NFe${chave}" versao="4.00">${ide}${emit}${xDest}${det}${total}${transp}${cobr}${pag}${infAdic}</infNFe>`;
 
