@@ -2,6 +2,7 @@
  * Serviço fiscal: orquestra transmissão, consulta, cancelamento, CC-e, inutilização,
  * arquivos (XML/DANFE) e eventos do sistema.
  */
+import { bloqueioSefaz, mensagemBloqueio } from './bloqueio-656.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from '../../lib/prisma.js';
@@ -74,6 +75,9 @@ export async function transmitir(notaId: number) {
   if (!['PENDENTE', 'REJEITADA', 'ERRO'].includes(nota.situacao)) {
     throw new AppError(`A nota está "${nota.situacao}" e não pode ser transmitida.`, 422, 'NOTA_SITUACAO');
   }
+  // depois de um 656 (consumo indevido) não envia nada por 60 min: cada tentativa reinicia o bloqueio
+  const bloqueio = await bloqueioSefaz();
+  if (bloqueio.bloqueado) throw new AppError(mensagemBloqueio(bloqueio), 429, 'SEFAZ_656_BLOQUEIO');
   const emp = await empresa();
   const provedor = await obterProvedor(emp);
 

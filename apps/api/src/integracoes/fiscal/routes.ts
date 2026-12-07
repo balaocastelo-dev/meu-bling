@@ -8,6 +8,7 @@ import { encrypt } from '../../lib/crypto.js';
 import { paginacaoSchema, paginar, respostaPaginada, dataSchema, somenteDigitos } from '../../lib/util.js';
 import { lerPfx } from './certificado.js';
 import * as fiscal from './service.js';
+import { bloqueioSefaz } from './bloqueio-656.js';
 import { orientacaoNota } from './orientacao.js';
 import { caminhoXml } from './service.js';
 import { registrarServico } from '../../core/servicos.js';
@@ -219,6 +220,12 @@ export default async function fiscalRoutes(app: FastifyInstance) {
     });
     await auditar(req, 'NotaFiscal', id, 'EXCLUIR');
     return { ok: true };
+  });
+
+  /** O envio à SEFAZ está bloqueado por um 656? A tela mostra a contagem regressiva. */
+  app.get('/api/v1/fiscal/bloqueio-sefaz', async () => {
+    const b = await bloqueioSefaz();
+    return { bloqueado: b.bloqueado, desde: b.desde, liberaEm: b.liberaEm, segundosRestantes: b.segundosRestantes, notaId: b.notaId };
   });
 
   app.post('/api/v1/notas-fiscais/:id/transmitir', async (req) => {

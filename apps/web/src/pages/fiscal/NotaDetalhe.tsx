@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -26,6 +26,22 @@ export default function NotaDetalhe() {
     qc.invalidateQueries({ queryKey: ['nota', id] });
     qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
   };
+
+  // depois de um 656 (consumo indevido) a SEFAZ bloqueia o CNPJ por ~1 h: o botão fica travado com a contagem
+  const { data: bloqueio } = useQuery({
+    queryKey: ['bloqueio-sefaz'],
+    queryFn: () => api.get<{ bloqueado: boolean; liberaEm: string | null; segundosRestantes: number }>('/fiscal/bloqueio-sefaz'),
+    refetchInterval: 60_000,
+  });
+  const [agora, setAgora] = useState(() => Date.now());
+  useEffect(() => {
+    if (!bloqueio?.bloqueado) return;
+    const t = setInterval(() => setAgora(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [bloqueio?.bloqueado]);
+  const faltamSeg = bloqueio?.bloqueado && bloqueio.liberaEm ? Math.max(0, Math.ceil((new Date(bloqueio.liberaEm).getTime() - agora) / 1000)) : 0;
+  const bloqueadoSefaz = faltamSeg > 0;
+  const contagem = `${String(Math.floor(faltamSeg / 60)).padStart(2, '0')}:${String(faltamSeg % 60).padStart(2, '0')}`;
 
   const transmitir = useMutation({
     mutationFn: () => api.post<{ situacao: string; chave?: string; protocolo?: string; cStat?: string; motivo?: string }>(`/notas-fiscais/${id}/transmitir`),
@@ -101,7 +117,7 @@ export default function NotaDetalhe() {
         descricao={`${dataHora(n.dataEmissao)} · ${n.contato?.nome ?? 'Consumidor final'} · ${moeda(n.valorTotal)}`}
         acoes={
           <>
-            {podeTransmitir && <Button variante="primario" icone={<Send className="h-4 w-4" />} carregando={transmitir.isPending} onClick={() => transmitir.mutate()}>Transmitir à SEFAZ</Button>}
+            {podeTransmitir && <Button variante="primario" icone={<Send className="h-4 w-4" />} carregando={transmitir.isPending} disabled={bloqueadoSefaz} title={bloqueadoSefaz ? 'A SEFAZ bloqueou o envio (656). Clicar de novo só reinicia o bloqueio.' : undefined} onClick={() => transmitir.mutate()}>{bloqueadoSefaz ? `SEFAZ bloqueada — libera em ${contagem}` : 'Transmitir à SEFAZ'}</Button>}
             {podeTransmitir && <Link to={`/notas-fiscais/nova?editar=${n.id}`}><Button variante="secundario" icone={<Pencil className="h-4 w-4" />}>Editar</Button></Link>}
             {(autorizada || n.situacao === 'PROCESSANDO') && <Button variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={consultar.isPending} onClick={() => consultar.mutate()}>Consultar</Button>}
             {autorizada && (

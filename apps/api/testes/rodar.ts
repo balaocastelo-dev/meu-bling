@@ -53,6 +53,7 @@ async function main() {
   rodar('NF-e: vencimento das duplicatas pelas parcelas e rateio do desconto global', NPX, ['tsx', 'testes/nfe-dup-vencimento.ts']);
   rodar('NF-e: IE do destinatário sem dígitos (225) e linha livre vinculada ao produto', NPX, ['tsx', 'testes/nfe-ie-destinatario.ts']);
   rodar('NF-e: lote validado no XSD oficial antes de enviar à SEFAZ', NPX, ['tsx', 'testes/nfe-xsd-previo.ts']);
+  rodar('NF-e: bloqueio de 60 min depois do 656 e desconto global (NF 2303)', NPX, ['tsx', 'testes/nfe-bloqueio-656.ts']);
   rodar('Prazo de garantia: data (meses, dias, virada e bissexto) e venda antiga', NPX, ['tsx', 'testes/garantia-prazo.ts']);
   if (!RAPIDO) {
     rodar('Tipos da API (TypeScript)', NPX, ['tsc', '-p', 'tsconfig.json', '--noEmit']);
