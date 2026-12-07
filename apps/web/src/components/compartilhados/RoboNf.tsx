@@ -72,6 +72,20 @@ export function BotaoRoboNf({ vendaId, numero, onEmitida }: { vendaId: number; n
     onSettled: () => setConfirmando(null),
   });
 
+  const [vinculando, setVinculando] = useState<number | null>(null);
+  const vincular = useMutation({
+    mutationFn: (v: { tipo: 'VENDA' | 'OS'; itemId: number; produtoId: number }) =>
+      api.post<{ ok: boolean; estado?: EstadoRoboNf }>(`/robo-nf/vincular-item`, v),
+    onMutate: (v) => setVinculando(v.itemId),
+    onSuccess: (r) => {
+      toast.success(`Linha vinculada ao produto cadastrado.`);
+      if (r.estado) qc.setQueryData(['robo-nf', vendaId], r.estado);
+      else conferir.mutate();
+    },
+    onError: (e) => toast.error(mensagemErro(e)),
+    onSettled: () => setVinculando(null),
+  });
+
   const emitir = useMutation({
     mutationFn: () => api.post<ResultadoEmissao>(`/vendas/${vendaId}/emitir-nf`, { informacoesComplementares: info || undefined }),
     onSuccess: (r) => {
@@ -161,7 +175,7 @@ export function BotaoRoboNf({ vendaId, numero, onEmitida }: { vendaId: number; n
             </div>
           )}
 
-          {e.pendencias.length > 0 && <ListaPendenciasNfe checagem={{ pendencias: e.pendencias, ok: [] }} onConfirmarNcm={podeConfirmarNcm ? (c) => confirmarNcm.mutate(c) : undefined} confirmando={confirmando} />}
+          {e.pendencias.length > 0 && <ListaPendenciasNfe checagem={{ pendencias: e.pendencias, ok: [] }} onConfirmarNcm={podeConfirmarNcm ? (c) => confirmarNcm.mutate(c) : undefined} confirmando={confirmando} onVincularProduto={(v) => vincular.mutate(v)} vinculando={vinculando} />}
 
           {pronta && (
             <Textarea label="Informações complementares da nota (opcional)" value={info} onChange={(ev) => setInfo(ev.target.value)} rows={2} placeholder="Ex.: garantia de 12 meses, nº de série…" />

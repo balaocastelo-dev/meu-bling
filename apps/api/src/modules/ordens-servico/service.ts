@@ -419,7 +419,7 @@ export async function verificarNfeDaOs(db: Db, osId: number, modelo: 55 | 65) {
   const r = await verificarNfe(db, {
     modelo,
     contatoId: os.contatoId,
-    itens: pecas.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao })),
+    itens: pecas.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, itemId: i.id })),
     origem: { tipo: 'OS', id: os.id, numero: os.numero, notaExistente: os.nota },
   });
   if (!pecas.length) {

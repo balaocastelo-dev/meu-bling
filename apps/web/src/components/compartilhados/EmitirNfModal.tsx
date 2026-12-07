@@ -24,6 +24,8 @@ export interface PendenciaNfe {
   acoes?: AcaoPendencia[];
   /** NCM sugerido pelo robô de NF: botão "Confirmar NCM" */
   confirmarNcm?: { produtoId: number; ncm: string; produto: string };
+  /** linha livre com produto cadastrado de mesmo nome: botão "Vincular ao produto" */
+  vincularProduto?: { tipo: 'VENDA' | 'OS'; itemId: number; candidatos: { produtoId: number; nome: string }[] };
 }
 export interface ChecagemNfe {
   podeEmitir: boolean;
@@ -64,11 +66,16 @@ export function ListaPendenciasNfe({
   checagem,
   onConfirmarNcm,
   confirmando,
+  onVincularProduto,
+  vinculando,
 }: {
   checagem: Pick<ChecagemNfe, 'pendencias' | 'ok'>;
   /** quando informado, mostra o botão "Confirmar NCM" nas sugestões do robô */
   onConfirmarNcm?: (c: NonNullable<PendenciaNfe['confirmarNcm']>) => void;
   confirmando?: number | null;
+  /** quando informado, mostra o botão "Vincular ao produto" nas linhas livres com produto cadastrado de mesmo nome */
+  onVincularProduto?: (v: { tipo: 'VENDA' | 'OS'; itemId: number; produtoId: number }) => void;
+  vinculando?: number | null;
 }) {
   return (
     <div className="space-y-3">
@@ -94,6 +101,20 @@ export function ListaPendenciasNfe({
                       Confirmar NCM {fmtNcm(p.confirmarNcm.ncm)}
                     </Button>
                   )}
+                  {p.vincularProduto && onVincularProduto &&
+                    p.vincularProduto.candidatos.map((c) => (
+                      <Button
+                        key={`vinc-${c.produtoId}`}
+                        tamanho="sm"
+                        variante="sucesso"
+                        icone={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        carregando={vinculando === p.vincularProduto!.itemId}
+                        onClick={() => onVincularProduto({ tipo: p.vincularProduto!.tipo, itemId: p.vincularProduto!.itemId, produtoId: c.produtoId })}
+                      >
+                        Vincular ao produto {c.produtoId}
+                        {p.vincularProduto!.candidatos.length > 1 ? ` (${c.nome.slice(0, 40)})` : ''}
+                      </Button>
+                    ))}
                   {(p.acoes || []).map((a) => (
                     <Button key={a.rota} tamanho="sm" variante={p.nivel === 'erro' ? 'primario' : 'secundario'} iconeDireita={<ExternalLink className="h-3.5 w-3.5" />} onClick={() => abrir(a.rota)}>
                       {a.rotulo}

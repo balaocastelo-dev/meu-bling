@@ -847,7 +847,7 @@ export async function verificarNfeDaVenda(db: Db, vendaId: number, modelo: 55 | 
   return verificarNfe(db, {
     modelo,
     contatoId: venda.contatoId,
-    itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao })),
+    itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, itemId: i.id })),
     origem: { tipo: 'VENDA', id: venda.id, numero: venda.numero, notaExistente: venda.nota },
   });
 }

@@ -113,6 +113,29 @@ export default async function roboNfRoutes(app: FastifyInstance) {
     }
   });
 
+  // um clique: linha livre da venda/OS passa a apontar para o produto cadastrado (só o vínculo; não mexe em estoque nem contas)
+  app.post('/api/v1/robo-nf/vincular-item', async (req) => {
+    const body = z
+      .object({ tipo: z.enum(['VENDA', 'OS']), itemId: z.number().int().positive(), produtoId: z.number().int().positive() })
+      .parse(req.body || {});
+    const produto = await prisma.produto.findUnique({ where: { id: body.produtoId }, select: { id: true, nome: true, tipo: true, ativo: true } });
+    if (!produto || produto.tipo !== 'P') throw new AppError('Produto não encontrado (ou é serviço).', 404, 'PRODUTO_INEXISTENTE');
+    if (body.tipo === 'VENDA') {
+      const item = await prisma.vendaItem.findUnique({ where: { id: body.itemId }, select: { id: true, vendaId: true, produtoId: true } });
+      if (!item) throw new NotFound('Item da venda');
+      if (item.produtoId && item.produtoId !== produto.id) throw new AppError('Este item já está ligado a outro produto.', 422, 'ITEM_JA_VINCULADO');
+      await prisma.vendaItem.update({ where: { id: item.id }, data: { produtoId: produto.id } });
+      await auditar(req, 'Venda', item.vendaId, 'ACAO', { acao: 'vincularLinhaLivre', itemId: item.id, produtoId: produto.id });
+      return { ok: true, estado: await conferirVenda(item.vendaId) };
+    }
+    const item = await prisma.ordemServicoItem.findUnique({ where: { id: body.itemId }, select: { id: true, osId: true, produtoId: true } });
+    if (!item) throw new NotFound('Item da OS');
+    if (item.produtoId && item.produtoId !== produto.id) throw new AppError('Este item já está ligado a outro produto.', 422, 'ITEM_JA_VINCULADO');
+    await prisma.ordemServicoItem.update({ where: { id: item.id }, data: { produtoId: produto.id } });
+    await auditar(req, 'OrdemServico', item.osId, 'ACAO', { acao: 'vincularLinhaLivre', itemId: item.id, produtoId: produto.id });
+    return { ok: true };
+  });
+
   // confirma o NCM sugerido pelo robô (vale para todas as vendas do produto)
   app.post('/api/v1/produtos/:id/confirmar-ncm', async (req) => {
     const id = idDe(req);

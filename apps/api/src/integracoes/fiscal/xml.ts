@@ -221,6 +221,24 @@ export function montarInfCpl(especifica: string | null | undefined, padraoConfig
   return texto;
 }
 
+/**
+ * indIEDest do destinatário e a IE que vai no XML.
+ * 1 contribuinte (CNPJ + IE só com dígitos, 2 a 14), 2 isento, 9 não contribuinte.
+ * IE escrita como texto ("Isento", "não contribuinte") não tem dígitos: antes virava <IE></IE> e a SEFAZ rejeitava 225.
+ * O indicador marcado no cadastro (2 ou 9) manda quando não há IE numérica.
+ */
+export function ieDestinatario(
+  dest: { ie?: string | null; ieIsento?: boolean | null; indicadorIe?: number | null } | null | undefined,
+  docDest: string,
+): { indIEDest: 1 | 2 | 9; ie: string } {
+  if (!dest || docDest.length !== 14) return { indIEDest: 9, ie: '' };
+  const ie = dig(dest.ie);
+  if (ie.length >= 2 && ie.length <= 14) return { indIEDest: 1, ie };
+  if (dest.indicadorIe === 9) return { indIEDest: 9, ie: '' };
+  if (dest.ieIsento || dest.indicadorIe === 2) return { indIEDest: 2, ie: '' };
+  return { indIEDest: 9, ie: '' };
+}
+
 export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: string | null; cscId?: string | null } = {}): XmlMontado {
   if (!emp.uf || !emp.codigoMunicipio || !emp.cnpj) throw new AppError('Complete os dados da empresa (UF, município IBGE, CNPJ) em Configurações → Empresa.', 422, 'EMPRESA_INCOMPLETA');
   if (!emp.ie && emp.crt !== 1) throw new AppError('Inscrição Estadual da empresa não informada.', 422, 'EMPRESA_INCOMPLETA');
@@ -251,13 +269,11 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
       ? `<enderDest><xLgr>${t(dest.logradouro, 60)}</xLgr><nro>${t(dest.numero || 'S/N', 60)}</nro>${tagOpc('xCpl', dest.complemento, 60)}<xBairro>${t(dest.bairro || 'Centro', 60)}</xBairro><cMun>${dig(dest.codigoMunicipio)}</cMun><xMun>${t(dest.municipio, 60)}</xMun><UF>${ufDest}</UF>${tagOpc('CEP', dig(dest.cep))}<cPais>1058</cPais><xPais>BRASIL</xPais>${tagOpc('fone', dig(dest.telefone || dest.celular).slice(0, 14))}</enderDest>`
       : '';
     if (!nfce && !temEndereco) throw new AppError('Endereço completo do cliente (logradouro, bairro, município com código IBGE, UF) é obrigatório para NF-e.', 422, 'DEST_SEM_ENDERECO');
-    // indIEDest: 1 contribuinte, 2 isento, 9 não contribuinte
-    let indIE = 9;
-    let ieTag = '';
-    if (docDest.length === 14 && dest.ie && !dest.ieIsento) {
-      indIE = 1;
-      ieTag = `<IE>${dig(dest.ie)}</IE>`;
-    } else if (docDest.length === 14 && dest.ieIsento) indIE = 2;
+    // indIEDest: 1 contribuinte, 2 isento, 9 não contribuinte.
+    // A IE do destinatário só aceita dígitos (2 a 14). Texto como "Isento" virava <IE></IE> e a SEFAZ rejeitava 225.
+    const ie = ieDestinatario(dest, docDest);
+    let indIE = ie.indIEDest;
+    const ieTag = ie.ie ? `<IE>${ie.ie}</IE>` : '';
     if (nfce) indIE = 9;
     xDest = `<dest>${idTag}<xNome>${nomeDest}</xNome>${ender}<indIEDest>${indIE}</indIEDest>${ieTag}${tagOpc('email', dest.email, 60)}</dest>`;
   }
