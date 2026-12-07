@@ -12,6 +12,7 @@ import { carregarCertificadoEmpresa, type CertificadoA1 } from './certificado.js
 import { montarXmlNfe, t, type NotaCompleta } from './xml.js';
 import { assinarNfe, assinarXml } from './assinatura.js';
 import { conferirSchemaNfe, mensagemProblemasSchema } from './schema-previo.js';
+import { mensagemErrosXsd, validarXsdNfe } from './xsd-nfe.js';
 import { CODIGO_UF } from './chave.js';
 import {
   chamarSefaz, parsearRetorno, extrairTrecho, urlServico,
@@ -89,6 +90,10 @@ export class SefazProvedor implements ProvedorFiscal {
 
     const idLote = String(nota.id).padStart(15, '0');
     const envi = `<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><idLote>${idLote}</idLote><indSinc>1</indSinc>${assinado}</enviNFe>`;
+    // XSD oficial do lote (enviNFe 4.00, PL_009): se não passar, não manda para a SEFAZ (evita 225 e o bloqueio 656)
+    const xsd = await validarXsdNfe(envi);
+    if (xsd.indisponivel) console.error('[fiscal] validação XSD indisponível:', xsd.indisponivel);
+    if (!xsd.valid) throw new AppError(mensagemErrosXsd(xsd.erros), 422, 'XML_SCHEMA', { erros: xsd.erros });
     const url = await urlServico(emp.uf!, modelo, amb, 'autorizacao');
     const respostaXml = await chamarSefaz(url, 'autorizacao', envi, cert);
     const ret = parsearRetorno(respostaXml)?.retEnviNFe;

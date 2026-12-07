@@ -225,7 +225,8 @@ export function montarInfCpl(especifica: string | null | undefined, padraoConfig
  * indIEDest do destinatário e a IE que vai no XML.
  * 1 contribuinte (CNPJ + IE só com dígitos, 2 a 14), 2 isento, 9 não contribuinte.
  * IE escrita como texto ("Isento", "não contribuinte") não tem dígitos: antes virava <IE></IE> e a SEFAZ rejeitava 225.
- * O indicador marcado no cadastro (2 ou 9) manda quando não há IE numérica.
+ * Sem IE numérica sai sempre 9 (não contribuinte), mesmo que o cadastro diga "Isento"/indicador 2:
+ * regra do Thiago para associações e empresas sem IE (venda 25340, NF 2301). A tag IE nunca sai vazia nem com texto.
  */
 export function ieDestinatario(
   dest: { ie?: string | null; ieIsento?: boolean | null; indicadorIe?: number | null } | null | undefined,
@@ -234,8 +235,6 @@ export function ieDestinatario(
   if (!dest || docDest.length !== 14) return { indIEDest: 9, ie: '' };
   const ie = dig(dest.ie);
   if (ie.length >= 2 && ie.length <= 14) return { indIEDest: 1, ie };
-  if (dest.indicadorIe === 9) return { indIEDest: 9, ie: '' };
-  if (dest.ieIsento || dest.indicadorIe === 2) return { indIEDest: 2, ie: '' };
   return { indIEDest: 9, ie: '' };
 }
 

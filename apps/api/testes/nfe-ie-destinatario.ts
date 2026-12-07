@@ -43,7 +43,7 @@ function notaCom(contato: Record<string, unknown>) {
 
 console.log('IE do destinatário');
 verifica(JSON.stringify(ieDestinatario({ ie: 'Isento', ieIsento: false, indicadorIe: 1 }, '48988093000130')) === JSON.stringify({ indIEDest: 9, ie: '' }), 'IE escrita "Isento" com indicador 1 → não contribuinte, sem IE');
-verifica(ieDestinatario({ ie: 'ISENTO', ieIsento: true, indicadorIe: 2 }, '48988093000130').indIEDest === 2, 'marcado isento → 2');
+verifica(ieDestinatario({ ie: 'ISENTO', ieIsento: true, indicadorIe: 2 }, '48988093000130').indIEDest === 9, 'sem IE numérica, mesmo marcado isento → 9 (regra do Thiago)');
 verifica(ieDestinatario({ ie: null, indicadorIe: 9 }, '48988093000130').indIEDest === 9, 'sem IE, não contribuinte → 9');
 verifica(JSON.stringify(ieDestinatario({ ie: '122.225.743.110', indicadorIe: 1 }, '51876357000179')) === JSON.stringify({ indIEDest: 1, ie: '122225743110' }), 'IE numérica (com pontos) → contribuinte com IE');
 verifica(ieDestinatario({ ie: '123456', indicadorIe: 1 }, '12345678909').indIEDest === 9, 'pessoa física → 9');
