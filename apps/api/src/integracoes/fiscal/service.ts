@@ -100,7 +100,12 @@ export async function transmitir(notaId: number) {
   try {
     r = await provedor.transmitir(nota, emp);
   } catch (e: any) {
-    await prisma.notaFiscal.update({ where: { id: notaId }, data: { situacao: 'ERRO', motivo: String(e?.message || e).slice(0, 1000), cStat: e?.code || 'ERRO' } });
+    // barrada antes de enviar (schema): a nota continua como estava (pendente/rejeitada), com o campo apontado no motivo
+    const antesDeEnviar = e?.code === 'XML_SCHEMA';
+    await prisma.notaFiscal.update({
+      where: { id: notaId },
+      data: { situacao: antesDeEnviar ? nota.situacao : 'ERRO', motivo: String(e?.message || e).slice(0, 1000), cStat: antesDeEnviar ? nota.cStat : e?.code || 'ERRO' },
+    });
     throw e;
   }
 

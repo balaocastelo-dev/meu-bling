@@ -51,6 +51,7 @@ async function main() {
   rodar('Certificado A1: PFX legado (RC2/3DES) e PFX moderno (AES) abrem para o TLS e para a assinatura', NPX, ['tsx', 'testes/certificado-pfx.ts']);
   rodar('NF-e à vista sem cobrança, xPag em tPag 99 e DANFE A4 em 1 folha', NPX, ['tsx', 'testes/nfe-cobranca-pagamento.ts']);
   rodar('NF-e: vencimento das duplicatas pelas parcelas e rateio do desconto global', NPX, ['tsx', 'testes/nfe-dup-vencimento.ts']);
+  rodar('NF-e: IE do destinatário sem dígitos (225) e linha livre vinculada ao produto', NPX, ['tsx', 'testes/nfe-ie-destinatario.ts']);
   rodar('Prazo de garantia: data (meses, dias, virada e bissexto) e venda antiga', NPX, ['tsx', 'testes/garantia-prazo.ts']);
   if (!RAPIDO) {
     rodar('Tipos da API (TypeScript)', NPX, ['tsc', '-p', 'tsconfig.json', '--noEmit']);

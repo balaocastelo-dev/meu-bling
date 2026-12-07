@@ -24,6 +24,8 @@ export interface PendenciaNfe {
   acoes?: AcaoPendencia[];
   /** NCM sugerido pelo robô de NF: a tela mostra o botão "Confirmar NCM" (um clique) */
   confirmarNcm?: { produtoId: number; ncm: string; produto: string };
+  /** linha livre cuja descrição bate com produto(s) cadastrado(s): a tela mostra "Vincular ao produto X" (um clique) */
+  vincularProduto?: { tipo: 'VENDA' | 'OS'; itemId: number; candidatos: { produtoId: number; nome: string }[] };
 }
 export interface ResultadoChecagem {
   podeEmitir: boolean;
@@ -34,11 +36,15 @@ export interface ResultadoChecagem {
   /** o que já está certo (para a tela mostrar o checklist completo) */
   ok: string[];
   resumo: { cliente: string; itensNota: number; proximoNumero: number; serie: number; ambiente: 'PRODUÇÃO' | 'HOMOLOGAÇÃO'; provedor: string };
+  /** linhas livres que o robô vinculou sozinho a um produto cadastrado nesta conferência */
+  vinculados?: string[];
 }
 
 export interface ItemChecagem {
   produtoId: number | null;
   descricao: string;
+  /** id do item da venda/OS (para vincular linha livre a um produto) */
+  itemId?: number;
 }
 export interface ParamsChecagem {
   modelo: 55 | 65;
@@ -72,6 +78,18 @@ export function cnpjValido(v: string): boolean {
 }
 
 const vazio = (v: string | null | undefined) => !v || !String(v).trim();
+
+/** Nome comparável: sem acento, sem diferença de aspas/maiúsculas, espaços juntos. */
+export function normalizarNomeProduto(v: string | null | undefined): string {
+  return String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[“”″]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 export async function verificarNfe(db: Db, p: ParamsChecagem): Promise<ResultadoChecagem> {
   const pend: PendenciaNfe[] = [];
@@ -187,6 +205,36 @@ export async function verificarNfe(db: Db, p: ParamsChecagem): Promise<Resultado
   }
 
   // ------------------------------------------------------------ itens
+  // linha livre cuja descrição é igual ao nome de um produto cadastrado: vincula sozinho (um só produto com esse nome)
+  // ou oferece o botão "Vincular" (mais de um). Vale também com a venda travada (estoque/contas já lançados).
+  const vinculadosAgora: string[] = [];
+  const sugestoesVinculo = new Map<number, { produtoId: number; nome: string }[]>();
+  if (p.itens.some((i) => !i.produtoId && (i.descricao || '').trim())) {
+    const catalogo = await db.produto.findMany({ where: { ativo: true, tipo: 'P' }, select: { id: true, nome: true } });
+    const porNome = new Map<string, { produtoId: number; nome: string }[]>();
+    for (const pr of catalogo) {
+      const k = normalizarNomeProduto(pr.nome);
+      if (!k) continue;
+      const lista = porNome.get(k) || [];
+      lista.push({ produtoId: pr.id, nome: pr.nome });
+      porNome.set(k, lista);
+    }
+    for (let idx = 0; idx < p.itens.length; idx++) {
+      const it = p.itens[idx];
+      if (it.produtoId || !(it.descricao || '').trim()) continue;
+      const achados = porNome.get(normalizarNomeProduto(it.descricao)) || [];
+      if (!achados.length) continue;
+      if (achados.length === 1 && it.itemId) {
+        const produtoId = achados[0].produtoId;
+        if (p.origem.tipo === 'VENDA') await db.vendaItem.update({ where: { id: it.itemId }, data: { produtoId } });
+        else await db.ordemServicoItem.update({ where: { id: it.itemId }, data: { produtoId } });
+        it.produtoId = produtoId;
+        vinculadosAgora.push(`Item ${idx + 1} "${it.descricao.trim().slice(0, 80)}" vinculado ao produto cadastrado ${produtoId}`);
+      } else {
+        sugestoesVinculo.set(idx, achados.slice(0, 5));
+      }
+    }
+  }
   const ids = p.itens.map((i) => i.produtoId).filter((x): x is number => !!x);
   const produtos = ids.length ? await db.produto.findMany({ where: { id: { in: ids } }, select: { id: true, nome: true, tipo: true, ncm: true, ncmOrigem: true, unidade: true } }) : [];
   const mapa = new Map(produtos.map((pr) => [pr.id, pr]));
@@ -205,6 +253,12 @@ export async function verificarNfe(db: Db, p: ParamsChecagem): Promise<Resultado
           { rotulo: 'Cadastrar produto', rota: `/produtos/novo?nome=${encodeURIComponent((it.descricao || '').trim().slice(0, 120))}` },
         ],
       });
+      const sug = sugestoesVinculo.get(idx);
+      if (sug && it.itemId) {
+        const pendLivre = pend[pend.length - 1];
+        pendLivre.vincularProduto = { tipo: p.origem.tipo, itemId: it.itemId, candidatos: sug };
+        pendLivre.detalhe = `Há ${sug.length > 1 ? `${sug.length} produtos cadastrados` : 'um produto cadastrado'} com esse nome. Clique em "Vincular" para usar o cadastro nesta linha (não mexe em estoque nem em contas).`;
+      }
       return;
     }
     const pr = mapa.get(it.produtoId);
@@ -307,6 +361,7 @@ export async function verificarNfe(db: Db, p: ParamsChecagem): Promise<Resultado
     avisos: pend.length - erros,
     pendencias: pend.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === 'erro' ? -1 : 1)),
     ok,
+    vinculados: vinculadosAgora,
     resumo: {
       cliente: c?.nome || '—',
       itensNota,

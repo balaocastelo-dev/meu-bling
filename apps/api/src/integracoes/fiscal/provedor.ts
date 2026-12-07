@@ -11,6 +11,7 @@ import { AppError } from '../../lib/errors.js';
 import { carregarCertificadoEmpresa, type CertificadoA1 } from './certificado.js';
 import { montarXmlNfe, t, type NotaCompleta } from './xml.js';
 import { assinarNfe, assinarXml } from './assinatura.js';
+import { conferirSchemaNfe, mensagemProblemasSchema } from './schema-previo.js';
 import { CODIGO_UF } from './chave.js';
 import {
   chamarSefaz, parsearRetorno, extrairTrecho, urlServico,
@@ -79,6 +80,9 @@ export class SefazProvedor implements ProvedorFiscal {
     if (nota.modelo === 65 && !csc) throw new AppError('CSC (Código de Segurança do Contribuinte) não configurado — obrigatório para NFC-e.', 422, 'CSC_AUSENTE');
 
     const montado = montarXmlNfe(emp, nota, { csc, cscId });
+    // confere o schema antes de mandar: se algo vai dar 225, diz o campo aqui em vez de a SEFAZ devolver só "falha no schema"
+    const problemas = conferirSchemaNfe(montado.xml);
+    if (problemas.length) throw new AppError(mensagemProblemasSchema(problemas), 422, 'XML_SCHEMA', { problemas });
     const assinado = assinarNfe(montado.xml, cert, montado.chave);
     const modelo = nota.modelo as 55 | 65;
     const amb = nota.ambiente as 1 | 2;

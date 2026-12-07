@@ -130,7 +130,8 @@ export async function completarCliente(db: Db, contatoId: number): Promise<strin
 
   // indicador de IE coerente (1 contribuinte, 2 isento, 9 não contribuinte)
   const pj = (atual('tipoPessoa') || c.tipoPessoa) === 'J';
-  const indicador = !pj ? 9 : !vazio(c.ie) ? 1 : c.ieIsento ? 2 : 9;
+  // IE escrita como texto ("Isento") não é IE: só conta se tiver dígitos (senão o XML saía com <IE></IE> e a SEFAZ rejeitava 225)
+  const indicador = !pj ? 9 : somenteDigitos(c.ie).length >= 2 ? 1 : c.ieIsento || c.indicadorIe === 2 ? 2 : 9;
   if (c.indicadorIe !== indicador) {
     dados.indicadorIe = indicador;
     if (pj) feito.push(`indicador de IE: ${indicador === 1 ? 'contribuinte' : indicador === 2 ? 'isento' : 'não contribuinte'}`);
