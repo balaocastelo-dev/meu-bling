@@ -26,6 +26,8 @@ export interface PendenciaNfe {
   confirmarNcm?: { produtoId: number; ncm: string; produto: string };
   /** linha livre cuja descrição bate com produto(s) cadastrado(s): a tela mostra "Vincular ao produto X" (um clique) */
   vincularProduto?: { tipo: 'VENDA' | 'OS'; itemId: number; candidatos: { produtoId: number; nome: string }[] };
+  /** linha livre sem produto cadastrado: a tela mostra "Cadastrar produto aqui" (cadastro rápido na própria pendência) */
+  cadastroRapido?: { tipo: 'VENDA' | 'OS'; itemId: number; descricao: string };
 }
 export interface ResultadoChecagem {
   podeEmitir: boolean;
@@ -258,6 +260,10 @@ export async function verificarNfe(db: Db, p: ParamsChecagem): Promise<Resultado
         const pendLivre = pend[pend.length - 1];
         pendLivre.vincularProduto = { tipo: p.origem.tipo, itemId: it.itemId, candidatos: sug };
         pendLivre.detalhe = `Há ${sug.length > 1 ? `${sug.length} produtos cadastrados` : 'um produto cadastrado'} com esse nome. Clique em "Vincular" para usar o cadastro nesta linha (não mexe em estoque nem em contas).`;
+      }
+      // sem produto de mesmo nome: a tela pode cadastrar o produto aqui mesmo (cadastro rápido)
+      if (it.itemId) {
+        pend[pend.length - 1].cadastroRapido = { tipo: p.origem.tipo, itemId: it.itemId, descricao: (it.descricao || '').trim().slice(0, 120) };
       }
       return;
     }
