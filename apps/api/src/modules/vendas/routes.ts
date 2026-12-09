@@ -64,8 +64,9 @@ import {
   desfazerCompraDaVenda,
   type CompraDesfeita,
 } from './service.js';
-import { resumoCaixaDaVenda, sincronizarSaidasDaVenda } from './saidas.js';
+import { corrigirCmvDuplicadoDaCompra, resumoCaixaDaVenda, sincronizarSaidasDaVenda } from './saidas.js';
 import { acoesBody, aprovarBody, CAMPOS_LIVRES, converterBody, gerarNfeBody, gerarParcelasBody, listaQuery, notificarBody, situacaoBody, transferirVendedorBody, vendaSchema } from './schemas.js';
+import { responderHtml } from '../comum/html.js';
 import { htmlVenda } from './imprimir.js';
 import { gravarPdfVenda, nomeArquivoPdf, pdfVenda } from './pdf.js';
 
@@ -163,6 +164,16 @@ async function rodarAcoesIniciais(vendaId: number, acoesJson: string | null | un
 }
 
 export default async function vendasRoutes(app: FastifyInstance) {
+  /**
+   * CMV que saiu junto com a compra paga ao finalizar. dryRun (padrão) só lista.
+   * dryRun false estorna e cancela o CMV duplicado. Idempotente: a segunda chamada não acha mais nada.
+   * Não rode o modo real na loja sem o OK do Thiago.
+   */
+  app.post('/api/v1/vendas/corrigir-cmv-duplicado', { preHandler: app.exigirPerfil('ADMIN') }, async (req) => {
+    const body = z.object({ dryRun: z.boolean().optional() }).parse(req.body ?? {});
+    return corrigirCmvDuplicadoDaCompra({ dryRun: body.dryRun !== false });
+  });
+
   // se a edição destravou uma venda "paga na hora", o recebimento volta para o caixa no fim (deu certo ou não)
   app.addHook('onResponse', async (req) => {
     const id = (req as any).religarPagoNaHora as number | undefined;
@@ -337,7 +348,7 @@ export default async function vendasRoutes(app: FastifyInstance) {
     const body = vendaSchema.parse(mesclarComAtual(atual, corpoPut));
     if (!body.contatoId) body.contatoId = await consumidorFinalId();
     await prisma.$transaction(async (tx) => {
-      const { itens, totais, parcelas, data } = await prepararVenda(tx, body);
+      const { itens, totais, parcelas, data, garantia } = await prepararVenda(tx, body);
       // parcelas: preserva as já vinculadas a conta (não há, pois contas não lançadas) → recria
       await tx.vendaItem.deleteMany({ where: { vendaId: id } });
       await tx.vendaParcela.deleteMany({ where: { vendaId: id } });
@@ -362,6 +373,8 @@ export default async function vendasRoutes(app: FastifyInstance) {
           total: totais.total,
           custoTotal: totais.custoTotal,
           custoLogistica: body.custoLogistica,
+          garantiaValor: garantia?.valor ?? null,
+          garantiaUnidade: garantia?.unidade ?? null,
           observacoes: body.observacoes ?? null,
           observacoesInternas: body.observacoesInternas ?? null,
           transportadoraId: body.transportadoraId ?? null,
@@ -643,7 +656,7 @@ export default async function vendasRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------- imprimir
   app.get('/api/v1/vendas/:id/imprimir', async (req, reply) => {
     const v = await carregarVenda(prisma, idDe(req));
-    return reply.type('text/html; charset=utf-8').send(await htmlVenda(v));
+    return responderHtml(reply, await htmlVenda(v));
   });
 
   // PDF do pedido/orçamento (mesmo conteúdo da impressão) — ?download=1 força o download
@@ -809,7 +822,9 @@ function mesclarComAtual(atual: Awaited<ReturnType<typeof carregarVenda>>, body:
     fretePorConta: atual.fretePorConta,
     quantidadeVolumes: atual.quantidadeVolumes,
     pesoBruto: atual.pesoBruto,
-    itens: atual.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoInformado ? i.custoUnitario : null })),
+    garantiaValor: atual.garantiaValor,
+    garantiaUnidade: atual.garantiaUnidade,
+    itens: atual.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoInformado ? i.custoUnitario : null, numeroSerie: i.numeroSerie, garantiaValor: i.garantiaValor, garantiaUnidade: i.garantiaUnidade, garantiaMeses: i.garantiaMeses })),
     parcelas: atual.parcelas.map((p) => ({ dataVencimento: p.dataVencimento, valor: p.valor, formaPagamentoId: p.formaPagamentoId, observacoes: p.observacoes, parcelasCartao: p.parcelasCartao, creditoPagador: p.creditoPagador })),
   };
   const { situacaoId: _s, tipo: _t, ...resto } = body;

@@ -187,6 +187,8 @@ export interface CategoriaProduto {
   id: number;
   nome: string;
   paiId: number | null;
+  /** meses sugeridos na venda. Vazio = padrão da loja. */
+  garantiaMeses?: number | null;
 }
 
 export interface ContaFinanceira {
@@ -317,6 +319,10 @@ export interface Produto {
   estoqueMinimo: number;
   controlaEstoque: boolean;
   garantiaDias: number;
+  /** meses sugeridos na venda. Vazio = categoria ou padrão da loja. */
+  garantiaMeses?: number | null;
+  garantiaSugeridaValor?: number | null;
+  garantiaSugeridaUnidade?: 'MESES' | 'DIAS' | null;
   ativo: boolean;
   ncm?: string | null;
   cest?: string | null;
@@ -331,7 +337,7 @@ export interface Produto {
   codigoServico?: string | null;
   issAliquota: number;
   categoriaId?: number | null;
-  categoria?: Ref | null;
+  categoria?: (Ref & { garantiaMeses?: number | null }) | null;
   estoqueTotal?: number;
   estoqueReservado?: number;
   saldos?: { depositoId: number; deposito: string; saldo: number; reservado: number }[];
@@ -399,6 +405,12 @@ export interface VendaItem {
   comissaoValor?: number;
   /** nº de série / IMEI (sai no certificado de garantia) */
   numeroSerie?: string | null;
+  /** prazo deste item. Vazio = ainda não foi escolhido nesta venda. */
+  garantiaValor?: number | null;
+  garantiaUnidade?: 'MESES' | 'DIAS' | null;
+  garantiaMeses?: number | null;
+  /** o que sai no documento hoje (gravado ou regra antiga) */
+  garantiaEfetiva?: { valor: number; unidade: 'MESES' | 'DIAS'; texto: string; validaAte: string; salva: boolean } | null;
   /** vindo da API (GET /vendas/:id) */
   produto?: { id: number; nome: string; imagemUrl?: string | null; prontaEntrega?: boolean } | null;
   /** só na tela do formulário (não vai para a API) */
@@ -513,6 +525,8 @@ export interface Venda extends VendaResumo {
   caixa?: CaixaVenda | null;
   observacoes?: string | null;
   observacoesInternas?: string | null;
+  garantiaValor?: number | null;
+  garantiaUnidade?: 'MESES' | 'DIAS' | null;
   transportadoraId?: number | null;
   transportadora?: Ref | null;
   fretePorConta: number;
@@ -587,6 +601,8 @@ export interface VendaPayload {
   fretePorConta: number;
   quantidadeVolumes: number;
   pesoBruto: number;
+  garantiaValor?: number | null;
+  garantiaUnidade?: 'MESES' | 'DIAS' | null;
   itens: VendaItem[];
   parcelas: Parcela[];
 }
@@ -1180,8 +1196,6 @@ export interface DashboardGeral {
   estoque: { abaixoMinimo: { produtoId: number; nome: string; codigo?: string | null; saldo: number; estoqueMinimo: number }[]; qtdAbaixoMinimo: number };
   fiscal: { pendentes: number; rejeitadas: number; ambiente?: string };
   comissoes: { pendentes: number; valorPendente?: number } | null;
-  /** fila de e-mails de banco que um bot lançou e ainda ninguém revisou */
-  lancamentosAutomaticos?: { pendentes: number; limiteValorAlto: number };
   whatsapp: { status: WhatsappStatus['status']; numero?: string | null };
   ultimosMovimentos: MovimentoDashboard[];
   alertas: { tipo: string; mensagem: string; link?: string }[];

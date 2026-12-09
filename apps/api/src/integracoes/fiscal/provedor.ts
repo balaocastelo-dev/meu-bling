@@ -11,6 +11,8 @@ import { AppError } from '../../lib/errors.js';
 import { carregarCertificadoEmpresa, type CertificadoA1 } from './certificado.js';
 import { montarXmlNfe, t, type NotaCompleta } from './xml.js';
 import { assinarNfe, assinarXml } from './assinatura.js';
+import { conferirSchemaNfe, mensagemProblemasSchema } from './schema-previo.js';
+import { mensagemErrosXsd, validarXsdNfe } from './xsd-nfe.js';
 import { CODIGO_UF } from './chave.js';
 import {
   chamarSefaz, parsearRetorno, extrairTrecho, urlServico,
@@ -79,12 +81,19 @@ export class SefazProvedor implements ProvedorFiscal {
     if (nota.modelo === 65 && !csc) throw new AppError('CSC (Código de Segurança do Contribuinte) não configurado — obrigatório para NFC-e.', 422, 'CSC_AUSENTE');
 
     const montado = montarXmlNfe(emp, nota, { csc, cscId });
+    // confere o schema antes de mandar: se algo vai dar 225, diz o campo aqui em vez de a SEFAZ devolver só "falha no schema"
+    const problemas = conferirSchemaNfe(montado.xml);
+    if (problemas.length) throw new AppError(mensagemProblemasSchema(problemas), 422, 'XML_SCHEMA', { problemas });
     const assinado = assinarNfe(montado.xml, cert, montado.chave);
     const modelo = nota.modelo as 55 | 65;
     const amb = nota.ambiente as 1 | 2;
 
     const idLote = String(nota.id).padStart(15, '0');
     const envi = `<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><idLote>${idLote}</idLote><indSinc>1</indSinc>${assinado}</enviNFe>`;
+    // XSD oficial do lote (enviNFe 4.00, PL_009): se não passar, não manda para a SEFAZ (evita 225 e o bloqueio 656)
+    const xsd = await validarXsdNfe(envi);
+    if (xsd.indisponivel) console.error('[fiscal] validação XSD indisponível:', xsd.indisponivel);
+    if (!xsd.valid) throw new AppError(mensagemErrosXsd(xsd.erros), 422, 'XML_SCHEMA', { erros: xsd.erros });
     const url = await urlServico(emp.uf!, modelo, amb, 'autorizacao');
     const respostaXml = await chamarSefaz(url, 'autorizacao', envi, cert);
     const ret = parsearRetorno(respostaXml)?.retEnviNFe;

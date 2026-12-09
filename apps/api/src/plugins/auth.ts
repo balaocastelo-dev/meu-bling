@@ -3,6 +3,7 @@ import jwt from '@fastify/jwt';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { env } from '../lib/env.js';
 import { AppError, Forbidden } from '../lib/errors.js';
+import { SESSAO_EXPIRES_IN } from '../modules/auth/sessao.js';
 import { prisma } from '../lib/prisma.js';
 import { permitido, CAMPOS_EMPRESA_ADMIN } from './politicas.js';
 import { chaveDaUrl, chaveDoCabecalho, conferirChave, registrarChamada } from '../modules/api-externa/chaves.js';
@@ -44,9 +45,6 @@ const ROTAS_PUBLICAS = [
   /^\/api\/v1\/webhooks\//,
   // porta do site (PDV): não usa login, exige a chave do site (modules/site/routes.ts)
   /^\/api\/v1\/integracoes\/site\//,
-  // callback do OAuth do Mercado Livre: o navegador volta do ML sem token; quem autentica
-  // é o `code`, que só o ML conhece e vale uma vez (modules/jarvis/routes.ts)
-  /^\/api\/v1\/jarvis\/ml\/callback$/,
   // WebSocket do chat da equipe: o navegador não manda cabeçalho; autentica pela 1ª mensagem (modules/chat/routes.ts)
   /^\/api\/v1\/chat\/ws$/,
   /^\/uploads\//,
@@ -54,7 +52,7 @@ const ROTAS_PUBLICAS = [
 ];
 
 export default fp(async function authPlugin(app: FastifyInstance) {
-  await app.register(jwt, { secret: env.JWT_SECRET, sign: { expiresIn: '12h' } });
+  await app.register(jwt, { secret: env.JWT_SECRET, sign: { expiresIn: SESSAO_EXPIRES_IN } });
 
   app.decorate('autenticar', async (req: FastifyRequest, reply: FastifyReply) => {
     try {

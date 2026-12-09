@@ -14,7 +14,7 @@ import { Bot, CheckCircle2, Loader2, RefreshCw, Send, Sparkles } from 'lucide-re
 import { api, ApiError, mensagemErro } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { Button, Modal, Textarea } from '@/components/ui';
-import { ListaPendenciasNfe, type PendenciaNfe } from './EmitirNfModal';
+import { ListaPendenciasNfe, type CadastroRapidoPayload, type PendenciaNfe } from './EmitirNfModal';
 import { dataHora } from '@/lib/format';
 
 export interface EstadoRoboNf {
@@ -70,6 +70,38 @@ export function BotaoRoboNf({ vendaId, numero, onEmitida }: { vendaId: number; n
     },
     onError: (e) => toast.error(e instanceof ApiError && e.status === 403 ? 'Só a gerência confirma NCM. Peça para a gerente ou o Thiago.' : mensagemErro(e)),
     onSettled: () => setConfirmando(null),
+  });
+
+  const [vinculando, setVinculando] = useState<number | null>(null);
+  const vincular = useMutation({
+    mutationFn: (v: { tipo: 'VENDA' | 'OS'; itemId: number; produtoId: number }) =>
+      api.post<{ ok: boolean; estado?: EstadoRoboNf }>(`/robo-nf/vincular-item`, v),
+    onMutate: (v) => setVinculando(v.itemId),
+    onSuccess: (r) => {
+      toast.success(`Linha vinculada ao produto cadastrado.`);
+      if (r.estado) qc.setQueryData(['robo-nf', vendaId], r.estado);
+      else conferir.mutate();
+    },
+    onError: (e) => toast.error(mensagemErro(e)),
+    onSettled: () => setVinculando(null),
+  });
+
+  // cadastro rápido: cria o produto na própria pendência, vincula a linha livre e reconfere
+  const [cadastrando, setCadastrando] = useState<number | null>(null);
+  const cadastrarRapido = useMutation({
+    mutationFn: async (v: CadastroRapidoPayload) => {
+      const p = await api.post<{ id: number }>('/produtos', { tipo: 'P', nome: v.produto.nome, ncm: v.produto.ncm, unidade: v.produto.unidade, origem: v.produto.origem, csosn: '102' });
+      const r = await api.post<{ ok: boolean; estado?: EstadoRoboNf }>('/robo-nf/vincular-item', { tipo: v.tipo, itemId: v.itemId, produtoId: p.id });
+      return r.estado ?? null;
+    },
+    onMutate: (v) => setCadastrando(v.itemId),
+    onSuccess: (estado) => {
+      toast.success('Produto cadastrado e vinculado à linha.');
+      if (estado) qc.setQueryData(['robo-nf', vendaId], estado);
+      else conferir.mutate();
+    },
+    onError: (e) => toast.error(mensagemErro(e)),
+    onSettled: () => setCadastrando(null),
   });
 
   const emitir = useMutation({
@@ -157,11 +189,11 @@ export function BotaoRoboNf({ vendaId, numero, onEmitida }: { vendaId: number; n
           ) : (
             <div className="rounded-lg bg-amber-500 px-3 py-2 text-sm text-white">
               <p className="font-medium">O robô preencheu o que conseguiu. Falta{e.erros > 1 ? 'm' : ''} {e.erros} ite{e.erros > 1 ? 'ns' : 'm'} que precisa{e.erros > 1 ? 'm' : ''} de alguém.</p>
-              <p className="text-xs text-amber-50">Clique no botão de cada item: a tela abre em outra aba no lugar certo. Ao voltar para esta aba o robô confere de novo sozinho.</p>
+              <p className="text-xs text-amber-50">Linha sem produto pode ser cadastrada aqui mesmo; o restante abre em outra aba no lugar certo. Ao voltar para esta aba o robô confere de novo sozinho.</p>
             </div>
           )}
 
-          {e.pendencias.length > 0 && <ListaPendenciasNfe checagem={{ pendencias: e.pendencias, ok: [] }} onConfirmarNcm={podeConfirmarNcm ? (c) => confirmarNcm.mutate(c) : undefined} confirmando={confirmando} />}
+          {e.pendencias.length > 0 && <ListaPendenciasNfe checagem={{ pendencias: e.pendencias, ok: [] }} onConfirmarNcm={podeConfirmarNcm ? (c) => confirmarNcm.mutate(c) : undefined} confirmando={confirmando} onVincularProduto={(v) => vincular.mutate(v)} vinculando={vinculando} onCadastrarRapido={(v) => cadastrarRapido.mutate(v)} cadastrando={cadastrando} />}
 
           {pronta && (
             <Textarea label="Informações complementares da nota (opcional)" value={info} onChange={(ev) => setInfo(ev.target.value)} rows={2} placeholder="Ex.: garantia de 12 meses, nº de série…" />

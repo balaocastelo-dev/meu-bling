@@ -5,9 +5,10 @@ import PDFDocument from 'pdfkit';
 import bwipjs from 'bwip-js';
 import QRCode from 'qrcode';
 import type { Empresa } from '@prisma/client';
-import type { NotaCompleta } from './xml.js';
+import { montarInfCpl, type NotaCompleta } from './xml.js';
 import { formatarChave } from './chave.js';
 import { logoParaPdf } from '../../modules/comum/logo.js';
+import { nomeArquivoDanfe } from '../../modules/comum/nome-arquivo.js';
 
 const moeda = (v: number) => (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const docFmt = (d?: string | null) => {
@@ -35,10 +36,12 @@ function pdfParaBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
 
 /** DANFE A4 para NF-e (modelo 55). */
 export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margin: 20, info: { Title: `DANFE ${nota.numero}` } });
-  const W = 595.28 - 40; // largura útil
-  const x0 = 20;
-  let y = 20;
+  // ~4 mm (4 * 72 / 25.4 ≈ 11.34 pt)
+  const margem = 11.34;
+  const doc = new PDFDocument({ size: 'A4', margin: margem, info: { Title: nomeArquivoDanfe(nota).replace(/\.pdf$/i, '') } });
+  const W = 595.28 - 2 * margem; // largura útil
+  const x0 = margem;
+  let y = margem;
   const dest = nota.contato;
   const cancelada = nota.situacao === 'CANCELADA';
   const homolog = nota.ambiente === 2;
@@ -159,7 +162,7 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
   for (const it of nota.itens) {
     const alturaDesc = doc.heightOfString(it.descricao, { width: cols[1].w * W - 4 });
     const h = Math.max(12, alturaDesc + 4);
-    if (y + h > 760) { doc.addPage(); y = 20; }
+    if (y + h > 841.89 - margem) { doc.addPage(); y = margem; }
     doc.rect(x0, y, W, h).lineWidth(0.3).stroke();
     cx = x0;
     const vals = [it.codigo, it.descricao, it.ncm, it.csosn || it.cst || '', it.cfop, it.unidade, it.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 4 }), moeda(it.valorUnitario), moeda(it.valorTotal), moeda(it.icmsBase), moeda(it.icmsValor)];
@@ -171,10 +174,24 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
   // ---- Dados adicionais
   doc.font('Helvetica-Bold').fontSize(7).text('DADOS ADICIONAIS', x0, y);
   y += 9;
-  const infAd = [nota.informacoesComplementares || '', homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '', nota.venda ? `Pedido de venda nº ${nota.venda.numero}` : '', nota.os ? `Ordem de serviço nº ${nota.os.numero}` : ''].filter(Boolean).join('\n');
-  box(x0, y, W * 0.7, 60, 'Informações complementares', '');
-  doc.font('Helvetica').fontSize(6.5).text(infAd, x0 + 2, y + 10, { width: W * 0.7 - 4, height: 48 });
-  box(x0 + W * 0.7, y, W * 0.3, 60, 'Reservado ao fisco', '');
+  const pedido = nota.venda ? `Pedido de venda nº ${nota.venda.numero}` : '';
+  const infAd = montarInfCpl(nota.informacoesComplementares, nota.infCplPadrao, [
+    homolog ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL' : '',
+    pedido,
+    nota.os ? `Ordem de serviço nº ${nota.os.numero}` : '',
+  ]);
+  const larguraInf = W * 0.7 - 4;
+  doc.font('Helvetica').fontSize(6.5);
+  const alturaTexto = doc.heightOfString(infAd || ' ', { width: larguraInf });
+  const alturaCaixa = Math.max(60, Math.ceil(alturaTexto + 14));
+  const limitePagina = 841.89 - margem;
+  if (y + alturaCaixa > limitePagina) {
+    doc.addPage();
+    y = margem;
+  }
+  box(x0, y, W * 0.7, alturaCaixa, 'Informações complementares', '');
+  doc.font('Helvetica').fontSize(6.5).text(infAd, x0 + 2, y + 10, { width: larguraInf });
+  box(x0 + W * 0.7, y, W * 0.3, alturaCaixa, 'Reservado ao fisco', '');
 
   if (cancelada) {
     doc.save().rotate(-30, { origin: [297, 420] }).font('Helvetica-Bold').fontSize(60).fillColor('#dc2626').opacity(0.35).text('CANCELADA', 100, 380, { width: 400, align: 'center' }).restore();
@@ -187,7 +204,7 @@ export async function gerarDanfe(emp: Empresa, nota: NotaCompleta): Promise<Buff
 /** DANFE NFC-e (modelo 65) — cupom 80mm com QR Code. */
 export async function gerarDanfeNfce(emp: Empresa, nota: NotaCompleta): Promise<Buffer> {
   const largura = 226.77; // 80mm
-  const doc = new PDFDocument({ size: [largura, 640 + nota.itens.length * 26], margin: 8, info: { Title: `NFC-e ${nota.numero}` } });
+  const doc = new PDFDocument({ size: [largura, 640 + nota.itens.length * 26], margin: 8, info: { Title: nomeArquivoDanfe(nota).replace(/\.pdf$/i, '') } });
   const W = largura - 16;
   let y = 10;
   const texto = (txt: string, opts: { size?: number; bold?: boolean; align?: 'left' | 'center' | 'right'; x?: number; w?: number } = {}) => {

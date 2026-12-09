@@ -24,7 +24,13 @@ import { vendedorDoUsuario } from '../comum/vendedores.js';
 import { anunciosDaOrigem } from '../anuncios/origem.js';
 import { baixarContaPagar, baixarContaReceber, saldoContaPagar, saldoContaReceber } from '../financeiro/service.js';
 import { estornarSaidasDaVenda, resumoCaixaDaVenda, sincronizarSaidasDaVenda } from './saidas.js';
+import { marcaCompraDaVenda, obsCompraPagaAoFinalizar } from '../comum/compra-venda.js';
+import { promoverPapel } from '../comum/papel-contato.js';
 import type { ItemInput, ParcelaInput, TipoVenda, VendaInput } from './schemas.js';
+import { garantiaDoItemDaVenda, unidadeDaGarantia } from '../documentos/classificar.js';
+import { prazoSalvo, type PrazoGarantia } from '../documentos/prazo.js';
+
+export { marcaCompraDaVenda, obsCompraPagaAoFinalizar };
 
 type Db = Tx | typeof prisma;
 
@@ -51,7 +57,7 @@ export const includeCompleto = {
   transportadora: { select: { id: true, nome: true, documento: true } },
   deposito: { select: { id: true, nome: true } },
   categoriaFinanceira: { select: { id: true, nome: true } },
-  itens: { orderBy: { ordem: 'asc' as const }, include: { produto: { select: { id: true, nome: true, codigo: true, tipo: true, controlaEstoque: true, unidade: true, ncm: true, imagemUrl: true, prontaEntrega: true } } } },
+  itens: { orderBy: { ordem: 'asc' as const }, include: { produto: { select: { id: true, nome: true, codigo: true, tipo: true, controlaEstoque: true, unidade: true, ncm: true, imagemUrl: true, prontaEntrega: true, garantiaDias: true, garantiaMeses: true, categoria: { select: { id: true, nome: true, garantiaMeses: true } } } } } },
   parcelas: {
     orderBy: { numero: 'asc' as const },
     include: {
@@ -84,7 +90,20 @@ export async function vendaCompleta(id: number) {
   const pendencias = modulo === 'VENDA' ? pendenciasFinalizacao(v as any) : [];
   const caixa = v.tipo === 'PEDIDO' ? await resumoCaixaDaVenda(prisma, id) : null;
   const faltasCadastro = faltasCadastroCliente(v.contato);
-  return { ...v, fechamento: fechamentoVenda(v, await carregarCfgCustos()), caixa, historico: hist, situacoesPermitidas: permitidas.map((s) => ({ id: s.id, nome: s.nome, cor: s.cor })), finalizacao: { podeFinalizar: !pendencias.length, pendencias }, cadastroIncompleto: faltasCadastro.length > 0, faltasCadastro, tokenPublico: tokenPublico('venda', id), linkPublico: linkPublico('venda', id) };
+  const itens = v.itens.map((i) => {
+    const g = garantiaDoItemDaVenda(v, i);
+    return {
+      ...i,
+      garantiaEfetiva: {
+        valor: g.meses ?? g.dias,
+        unidade: unidadeDaGarantia(g),
+        texto: g.texto,
+        validaAte: g.validaAte,
+        salva: !!(i.garantiaValor || i.garantiaMeses || v.garantiaValor),
+      },
+    };
+  });
+  return { ...v, itens, fechamento: fechamentoVenda(v, await carregarCfgCustos()), caixa, historico: hist, situacoesPermitidas: permitidas.map((s) => ({ id: s.id, nome: s.nome, cor: s.cor })), finalizacao: { podeFinalizar: !pendencias.length, pendencias }, cadastroIncompleto: faltasCadastro.length > 0, faltasCadastro, tokenPublico: tokenPublico('venda', id), linkPublico: linkPublico('venda', id) };
 }
 
 /**
@@ -132,6 +151,36 @@ export interface ItemCalculado {
   comissaoValor: number;
   ordem: number;
   numeroSerie: string | null;
+  garantiaValor: number | null;
+  garantiaUnidade: string | null;
+  garantiaMeses: number | null;
+}
+
+/** Prazo explícito do item, ou o que já estava em garantiaMeses. Não inventa prazo. */
+export function camposPrazoItem(i: { garantiaValor?: number | null; garantiaUnidade?: string | null; garantiaMeses?: number | null }): {
+  garantiaValor: number | null;
+  garantiaUnidade: string | null;
+  garantiaMeses: number | null;
+} {
+  const explicito = prazoSalvo(i.garantiaValor, i.garantiaUnidade);
+  if (explicito) {
+    return { garantiaValor: explicito.valor, garantiaUnidade: explicito.unidade, garantiaMeses: explicito.unidade === 'MESES' ? explicito.valor : null };
+  }
+  const meses = typeof i.garantiaMeses === 'number' && Number.isInteger(i.garantiaMeses) && i.garantiaMeses > 0 && i.garantiaMeses <= 120 ? i.garantiaMeses : null;
+  return { garantiaValor: null, garantiaUnidade: null, garantiaMeses: meses };
+}
+
+export function prazoInformado(valor: number | null | undefined, unidade: string | null | undefined): PrazoGarantia | null {
+  if ((valor === null || valor === undefined) && (unidade === null || unidade === undefined)) return null;
+  const p = prazoSalvo(valor, unidade);
+  if (!p) throw new AppError('Prazo de garantia inválido. Use meses (1 a 120) ou dias (1 a 3650).', 422, 'GARANTIA');
+  return p;
+}
+
+function comPrazoGeral<T extends { garantiaValor: number | null; garantiaUnidade: string | null; garantiaMeses: number | null }>(itens: T[], geral: PrazoGarantia | null): T[] {
+  if (!geral) return itens;
+  const campos = camposPrazoItem({ garantiaValor: geral.valor, garantiaUnidade: geral.unidade });
+  return itens.map((i) => (i.garantiaValor || i.garantiaMeses ? i : { ...i, ...campos }));
 }
 
 export interface TotaisVenda {
@@ -168,6 +217,10 @@ export async function montarItens(db: Db, itens: ItemInput[], comissaoPadraoPct:
     const total = arredondar(quantidade * valorUnitario - desconto);
     if (total < 0) throw new AppError(`Item ${idx + 1}: desconto maior que o valor do item.`, 422, 'ITEM');
     const comissaoPct = i.comissaoPct ?? comissaoPadraoPct ?? 0;
+    const temPrazo = i.garantiaValor != null || i.garantiaUnidade != null;
+    if (temPrazo && !prazoSalvo(i.garantiaValor, i.garantiaUnidade)) {
+      throw new AppError(`Item ${idx + 1}: prazo de garantia inválido. Use meses (1 a 120) ou dias (1 a 3650).`, 422, 'GARANTIA');
+    }
     return {
       produtoId: p?.id ?? null,
       codigo: i.codigo ?? p?.codigo ?? null,
@@ -184,6 +237,7 @@ export async function montarItens(db: Db, itens: ItemInput[], comissaoPadraoPct:
       numeroSerie: i.numeroSerie || null,
       anuncioId: i.anuncioId ?? null,
       ordem: idx,
+      ...camposPrazoItem(i),
     };
   });
 }
@@ -246,14 +300,16 @@ export async function comissaoPadraoVendedor(db: Db, vendedorId: number | null |
 
 /** Prepara os dados (itens, parcelas, totais) de um body validado. */
 export async function prepararVenda(db: Db, body: VendaInput) {
-  const contato = await db.contato.findUnique({ where: { id: body.contatoId } });
-  if (!contato) throw new AppError('Cliente não encontrado.', 422, 'CONTATO');
+  const achado = await db.contato.findUnique({ where: { id: body.contatoId } });
+  if (!achado) throw new AppError('Cliente não encontrado.', 422, 'CONTATO');
+  const contato = await promoverPapel(db, achado, 'CLIENTE');
   const comissaoPadrao = await comissaoPadraoVendedor(db, body.vendedorId);
-  const itens = await montarItens(db, body.itens, comissaoPadrao);
+  const garantia = prazoInformado(body.garantiaValor, body.garantiaUnidade);
+  const itens = comPrazoGeral(await montarItens(db, body.itens, comissaoPadrao), garantia);
   const totais = calcularTotais(itens, body);
   const data = body.data || hojeMeioDia();
   const parcelas = await montarParcelas(db, body.parcelas, totais.total, data);
-  return { contato, itens, totais, parcelas, data };
+  return { contato, itens, totais, parcelas, data, garantia };
 }
 
 /** Orçamento não movimenta estoque/financeiro nem emite nota: lança 422 se tentarem. */
@@ -297,7 +353,7 @@ export async function copiarVenda(
     comissaoPct: i.comissaoPct,
     comissaoValor: i.comissaoValor,
     numeroSerie: i.numeroSerie,
-    garantiaMeses: i.garantiaMeses,
+    ...camposPrazoItem(i),
     ordem: i.ordem,
   }));
   const custoTotal = arredondar(itens.reduce((s, i) => s + i.custoUnitario * i.quantidade, 0));
@@ -329,6 +385,8 @@ export async function copiarVenda(
       total: orig.total,
       custoTotal,
       custoLogistica: orig.custoLogistica,
+      garantiaValor: orig.garantiaValor,
+      garantiaUnidade: orig.garantiaUnidade,
       observacoes: orig.observacoes,
       observacoesInternas: opts.observacoesInternas,
       transportadoraId: orig.transportadoraId,
@@ -789,7 +847,7 @@ export async function verificarNfeDaVenda(db: Db, vendaId: number, modelo: 55 | 
   return verificarNfe(db, {
     modelo,
     contatoId: venda.contatoId,
-    itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao })),
+    itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, itemId: i.id })),
     origem: { tipo: 'VENDA', id: venda.id, numero: venda.numero, notaExistente: venda.nota },
   });
 }
@@ -809,7 +867,7 @@ export async function criarVenda(body: VendaInput, usuarioId: number | null, obs
   body.contatoId = contatoId;
   const modulo = moduloDe(body.tipo);
   const venda = await prisma.$transaction(async (tx) => {
-    const { itens, totais, parcelas, data } = await prepararVenda(tx, body);
+    const { itens, totais, parcelas, data, garantia } = await prepararVenda(tx, body);
     const situacao = body.situacaoId
       ? await tx.situacao.findFirst({ where: { id: body.situacaoId, modulo, ativo: true } })
       : await situacaoInicial(modulo, tx);
@@ -845,6 +903,8 @@ export async function criarVenda(body: VendaInput, usuarioId: number | null, obs
         total: totais.total,
         custoTotal: totais.custoTotal,
         custoLogistica: body.custoLogistica,
+        garantiaValor: garantia?.valor ?? null,
+        garantiaUnidade: garantia?.unidade ?? null,
         observacoes: body.observacoes ?? null,
         observacoesInternas: body.observacoesInternas ?? null,
         transportadoraId: body.transportadoraId ?? null,
@@ -958,10 +1018,6 @@ export async function situacaoFinalizar(db: Db = prisma) {
 }
 
 // ---------------------------------------------------------------- finalizar venda + registrar a compra
-/** Texto que marca a compra gerada ao finalizar a venda (evita registrar duas vezes). */
-export const marcaCompraDaVenda = (numeroVenda: number) => `Compra registrada ao finalizar a venda nº ${numeroVenda}`;
-/** Observação do pagamento lançado sozinho quando o vendedor diz, ao finalizar, que a compra já está paga. */
-export const obsCompraPagaAoFinalizar = (numeroVenda: number) => `Pago — informado ao finalizar a venda nº ${numeroVenda}`;
 
 /** Compra já registrada (e não cancelada) para esta venda pelo botão Finalizar, se houver. */
 export async function compraDaVenda(numeroVenda: number, db: Db = prisma) {
@@ -995,13 +1051,18 @@ export async function desfazerCompraDaVenda(tx: Tx, venda: { id: number; numero:
   });
   if (!compra) return null;
   const r: CompraDesfeita = { compraId: compra.id, numero: compra.numero, desfeita: false, devolvido: [] };
+  // A compra deixou de cobrir o custo (ou foi mantida): o CMV da venda acompanha. Sem contas lançadas, não faz nada.
+  const alinhar = async (resultado: CompraDesfeita) => {
+    if (venda.id > 0) await sincronizarSaidasDaVenda(tx, venda.id);
+    return resultado;
+  };
   const manter = async (motivo: string) => {
     r.motivo = motivo;
     // fica registrado na compra por que ela não foi desfeita junto com a venda
     await tx.historicoSituacao.create({
       data: { entidadeTipo: 'COMPRA', entidadeId: compra.id, deSituacaoId: compra.situacaoId, deSituacao: compra.situacao.nome, paraSituacaoId: compra.situacaoId, paraSituacao: compra.situacao.nome, usuarioId, observacao: `Venda nº ${venda.numero} ${modo === 'excluir' ? 'excluída' : 'cancelada'}: esta compra foi mantida porque ${motivo}.` },
     });
-    return r;
+    return alinhar(r);
   };
   // mercadoria desta compra já saiu em OUTRA venda: a compra é real, não se mexe
   // (pelas alocações de verdade: quando a venda é apagada, as alocações dela somem em cascata e o contador fica velho)
@@ -1070,7 +1131,7 @@ export async function desfazerCompraDaVenda(tx: Tx, venda: { id: number; numero:
   await compraEstornarEstoque(ctx);
   r.desfeita = true;
 
-  if (modo === 'excluir' && (await apagarCompra(tx, compra.id))) return r; // a venda deixou de existir: a compra que nasceu dela some junto
+  if (modo === 'excluir' && (await apagarCompra(tx, compra.id))) return alinhar(r); // a venda deixou de existir: a compra que nasceu dela some junto
   const cancelado = await tx.situacao.findFirst({ where: { modulo: 'COMPRA', cancelamento: true, ativo: true }, orderBy: { ordem: 'asc' } });
   if (cancelado) {
     await tx.compra.update({ where: { id: compra.id }, data: { situacaoId: cancelado.id } });
@@ -1078,7 +1139,7 @@ export async function desfazerCompraDaVenda(tx: Tx, venda: { id: number; numero:
       data: { entidadeTipo: 'COMPRA', entidadeId: compra.id, deSituacaoId: compra.situacaoId, deSituacao: compra.situacao.nome, paraSituacaoId: cancelado.id, paraSituacao: cancelado.nome, usuarioId, observacao: `Automático: venda nº ${venda.numero} cancelada` },
     });
   }
-  return r;
+  return alinhar(r);
 }
 
 /** Apaga uma compra já sem estoque/contas lançados (contas canceladas sem pagamento e histórico junto). Não apaga se tem empréstimo ligado. */
@@ -1163,6 +1224,8 @@ export async function registrarCompraDaVenda(vendaId: number, p: CompraDaVendaIn
   const marca = marcaCompraDaVenda(venda.numero);
 
   const compra = await prisma.$transaction(async (tx) => {
+    const fornecedor = await tx.contato.findUnique({ where: { id: fornecedorId }, select: { id: true, tipo: true } });
+    if (fornecedor) await promoverPapel(tx, fornecedor, 'FORNECEDOR');
     const numero = await proximoNumero('COMPRA', tx);
     const linhas = itens.map((i, idx) => ({ produtoId: i.produtoId, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.custoUnitario, total: arredondar(i.custoUnitario * i.quantidade), ordem: idx }));
     const total = arredondar(linhas.reduce((s, l) => s + l.total, 0));
@@ -1210,6 +1273,8 @@ export async function registrarCompraDaVenda(vendaId: number, p: CompraDaVendaIn
         if (saldo >= 0.01) await baixarContaPagar({ id: cp.id, valor: saldo, data: hoje, contaFinanceiraId: contaId, observacoes: obsCompraPagaAoFinalizar(venda.numero) }, tx);
       }
     }
+    // Se o CMV saiu antes da compra (venda já fechada, ou pago na hora ao salvar), cancela essa saída agora.
+    await sincronizarSaidasDaVenda(tx, vendaId);
     return { id: c.id, numero: c.numero, total };
   }, TRANSACAO_VENDA);
   eventos.emitir('compra.criada', { compraId: compra.id, usuarioId });

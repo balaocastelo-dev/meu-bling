@@ -7,9 +7,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, Plus, RefreshCw, XCircle } from 'lucide-react';
 import { api, ApiError, BASE_PATH, mensagemErro } from '@/lib/api';
-import { Button, Modal, Select, Textarea } from '@/components/ui';
+import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 
 export interface AcaoPendencia {
   rotulo: string;
@@ -24,6 +24,10 @@ export interface PendenciaNfe {
   acoes?: AcaoPendencia[];
   /** NCM sugerido pelo robô de NF: botão "Confirmar NCM" */
   confirmarNcm?: { produtoId: number; ncm: string; produto: string };
+  /** linha livre com produto cadastrado de mesmo nome: botão "Vincular ao produto" */
+  vincularProduto?: { tipo: 'VENDA' | 'OS'; itemId: number; candidatos: { produtoId: number; nome: string }[] };
+  /** linha livre sem produto cadastrado: formulário "Cadastrar produto aqui" na própria pendência */
+  cadastroRapido?: { tipo: 'VENDA' | 'OS'; itemId: number; descricao: string };
 }
 export interface ChecagemNfe {
   podeEmitir: boolean;
@@ -33,6 +37,19 @@ export interface ChecagemNfe {
   pendencias: PendenciaNfe[];
   ok: string[];
   resumo: { cliente: string; itensNota: number; proximoNumero: number; serie: number; ambiente: string; provedor: string };
+}
+
+/** Dados do produto criado no cadastro rápido (NCM, unidade e origem continuam obrigatórios). */
+export interface ProdutoCadastroRapido {
+  nome: string;
+  ncm: string;
+  unidade: string;
+  origem: number;
+}
+export interface CadastroRapidoPayload {
+  tipo: 'VENDA' | 'OS';
+  itemId: number;
+  produto: ProdutoCadastroRapido;
 }
 
 const GRUPOS: Record<string, string> = {
@@ -60,15 +77,126 @@ function abrir(rota: string) {
 
 const fmtNcm = (n: string) => (n.length === 8 ? `${n.slice(0, 4)}.${n.slice(4, 6)}.${n.slice(6)}` : n);
 
+const ORIGENS = [
+  { valor: 0, rotulo: '0 — Nacional' },
+  { valor: 1, rotulo: '1 — Estrangeira, importação direta' },
+  { valor: 2, rotulo: '2 — Estrangeira, adquirida no mercado interno' },
+];
+
+/**
+ * Cadastro rápido de produto dentro da pendência ITEM_SEM_PRODUTO: cria o produto,
+ * vincula a linha livre e a checagem roda de novo — sem sair da tela de emissão.
+ * O NCM continua obrigatório (8 dígitos) e nunca é inventado: quando o robô não tem
+ * sugestão para o nome, o campo fica vazio para digitar e confirmar com o contador.
+ */
+function FormularioCadastroRapido({
+  pendencia,
+  onSalvar,
+  salvando,
+}: {
+  pendencia: NonNullable<PendenciaNfe['cadastroRapido']>;
+  onSalvar: (v: CadastroRapidoPayload) => void;
+  salvando: boolean;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [nome, setNome] = useState(pendencia.descricao);
+  const [ncm, setNcm] = useState('');
+  const [ncmEditado, setNcmEditado] = useState(false);
+  const [unidade, setUnidade] = useState('UN');
+  const [origem, setOrigem] = useState('0');
+  const [erroNome, setErroNome] = useState('');
+  const [erroNcm, setErroNcm] = useState('');
+  const [erroUnidade, setErroUnidade] = useState('');
+
+  const sugestao = useQuery({
+    queryKey: ['sugerir-ncm', pendencia.descricao],
+    queryFn: () => api.get<{ ncm: string; origem: string; motivo: string } | null>('/robo-nf/sugerir-ncm', { nome: pendencia.descricao }),
+    enabled: aberto,
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    if (sugestao.data?.ncm && !ncmEditado) setNcm(sugestao.data.ncm);
+  }, [sugestao.data, ncmEditado]);
+
+  if (!aberto) {
+    return (
+      <Button tamanho="sm" variante="sucesso" icone={<Plus className="h-3.5 w-3.5" />} onClick={() => setAberto(true)}>
+        Cadastrar produto aqui
+      </Button>
+    );
+  }
+
+  const soDigitos = (v: string) => v.replace(/\D/g, '').slice(0, 8);
+  const salvar = () => {
+    const n = nome.trim();
+    const d = soDigitos(ncm);
+    let ok = true;
+    setErroNome(n.length < 2 ? 'Informe o nome do produto.' : '');
+    if (n.length < 2) ok = false;
+    setErroNcm(d.length !== 8 || /^0+$/.test(d) ? 'O NCM precisa ter 8 dígitos — confira com o contador antes de salvar.' : '');
+    if (d.length !== 8 || /^0+$/.test(d)) ok = false;
+    setErroUnidade(!unidade.trim() ? 'Informe a unidade.' : '');
+    if (!unidade.trim()) ok = false;
+    if (!ok) return;
+    onSalvar({ tipo: pendencia.tipo, itemId: pendencia.itemId, produto: { nome: n, ncm: d, unidade: unidade.trim().toUpperCase().slice(0, 6), origem: Number(origem) } });
+  };
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+      <p className="text-xs font-medium text-slate-700">Cadastrar o produto sem sair desta tela — ele já entra vinculado a esta linha.</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Input className="sm:col-span-2" label="Nome do produto" obrigatorio value={nome} erro={erroNome} onChange={(e) => { setNome(e.target.value); setErroNome(''); }} />
+        <Input
+          label="NCM (8 dígitos)"
+          obrigatorio
+          value={ncm}
+          erro={erroNcm}
+          inputMode="numeric"
+          maxLength={8}
+          ajuda={
+            sugestao.data
+              ? `Sugestão do robô: ${sugestao.data.motivo} — confira antes de salvar.`
+              : sugestao.isFetched
+                ? 'Sem sugestão para este nome — informe o NCM e confirme com o contador.'
+                : 'Buscando sugestão do robô…'
+          }
+          onChange={(e) => { setNcm(soDigitos(e.target.value)); setNcmEditado(true); setErroNcm(''); }}
+        />
+        <Input label="Unidade" obrigatorio value={unidade} erro={erroUnidade} maxLength={6} onChange={(e) => { setUnidade(e.target.value.toUpperCase()); setErroUnidade(''); }} />
+        <Select className="sm:col-span-2" label="Origem" value={origem} onChange={(e) => setOrigem(e.target.value)} opcoes={ORIGENS} />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button tamanho="sm" variante="sucesso" carregando={salvando} onClick={salvar}>
+          Cadastrar e vincular
+        </Button>
+        <Button tamanho="sm" variante="secundario" disabled={salvando} onClick={() => setAberto(false)}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ListaPendenciasNfe({
   checagem,
   onConfirmarNcm,
   confirmando,
+  onVincularProduto,
+  vinculando,
+  onCadastrarRapido,
+  cadastrando,
 }: {
   checagem: Pick<ChecagemNfe, 'pendencias' | 'ok'>;
   /** quando informado, mostra o botão "Confirmar NCM" nas sugestões do robô */
   onConfirmarNcm?: (c: NonNullable<PendenciaNfe['confirmarNcm']>) => void;
   confirmando?: number | null;
+  /** quando informado, mostra o botão "Vincular ao produto" nas linhas livres com produto cadastrado de mesmo nome */
+  onVincularProduto?: (v: { tipo: 'VENDA' | 'OS'; itemId: number; produtoId: number }) => void;
+  vinculando?: number | null;
+  /** quando informado, mostra o formulário "Cadastrar produto aqui" nas linhas livres sem produto cadastrado */
+  onCadastrarRapido?: (v: CadastroRapidoPayload) => void;
+  cadastrando?: number | null;
 }) {
   return (
     <div className="space-y-3">
@@ -94,11 +222,30 @@ export function ListaPendenciasNfe({
                       Confirmar NCM {fmtNcm(p.confirmarNcm.ncm)}
                     </Button>
                   )}
+                  {p.vincularProduto && onVincularProduto &&
+                    p.vincularProduto.candidatos.map((c) => (
+                      <Button
+                        key={`vinc-${c.produtoId}`}
+                        tamanho="sm"
+                        variante="sucesso"
+                        icone={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        carregando={vinculando === p.vincularProduto!.itemId}
+                        onClick={() => onVincularProduto({ tipo: p.vincularProduto!.tipo, itemId: p.vincularProduto!.itemId, produtoId: c.produtoId })}
+                      >
+                        Vincular ao produto {c.produtoId}
+                        {p.vincularProduto!.candidatos.length > 1 ? ` (${c.nome.slice(0, 40)})` : ''}
+                      </Button>
+                    ))}
                   {(p.acoes || []).map((a) => (
                     <Button key={a.rota} tamanho="sm" variante={p.nivel === 'erro' ? 'primario' : 'secundario'} iconeDireita={<ExternalLink className="h-3.5 w-3.5" />} onClick={() => abrir(a.rota)}>
                       {a.rotulo}
                     </Button>
                   ))}
+                </div>
+              )}
+              {p.codigo === 'ITEM_SEM_PRODUTO' && p.cadastroRapido && onCadastrarRapido && (
+                <div className="mt-2">
+                  <FormularioCadastroRapido pendencia={p.cadastroRapido} onSalvar={onCadastrarRapido} salvando={cadastrando === p.cadastroRapido.itemId} />
                 </div>
               )}
             </div>
@@ -150,6 +297,21 @@ export function EmitirNfModal({ aberto, onFechar, origem, id, numero, onGerada }
     },
   });
 
+  const [cadastrando, setCadastrando] = useState<number | null>(null);
+  const cadastrarRapido = useMutation({
+    mutationFn: async (v: CadastroRapidoPayload) => {
+      const p = await api.post<{ id: number }>('/produtos', { tipo: 'P', nome: v.produto.nome, ncm: v.produto.ncm, unidade: v.produto.unidade, origem: v.produto.origem, csosn: '102' });
+      await api.post('/robo-nf/vincular-item', { tipo: v.tipo, itemId: v.itemId, produtoId: p.id });
+    },
+    onMutate: (v) => setCadastrando(v.itemId),
+    onSuccess: () => {
+      toast.success('Produto cadastrado e vinculado à linha.');
+      checagem.refetch();
+    },
+    onError: (e) => toast.error(mensagemErro(e)),
+    onSettled: () => setCadastrando(null),
+  });
+
   const c = checagem.data;
   const titulo = `Emitir nota fiscal${numero ? ` — ${origem === 'vendas' ? 'venda' : 'OS'} nº ${numero}` : ''}`;
 
@@ -193,10 +355,10 @@ export function EmitirNfModal({ aberto, onFechar, origem, id, numero, onGerada }
             ) : (
               <div className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white">
                 <p className="font-medium">Faltam {c.erros} coisa{c.erros > 1 ? 's' : ''} para a nota sair.</p>
-                <p className="text-xs text-red-50">Clique no botão de cada item: a tela abre em outra aba já no lugar certo. Salve lá e volte para esta aba — a lista se atualiza sozinha.</p>
+                <p className="text-xs text-red-50">Linha sem produto pode ser cadastrada aqui mesmo, sem sair desta tela; o restante abre em outra aba já no lugar certo. Salve lá e volte — a lista se atualiza sozinha.</p>
               </div>
             )}
-            <ListaPendenciasNfe checagem={c} />
+            <ListaPendenciasNfe checagem={c} onCadastrarRapido={(v) => cadastrarRapido.mutate(v)} cadastrando={cadastrando} />
           </>
         )}
       </div>

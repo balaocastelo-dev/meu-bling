@@ -60,14 +60,8 @@ const REGRAS: Regra[] = [
   // lembretes do Robô da Saúde para quem está logado (OS sem custo → técnico, venda sem custo → vendedor): todos
   { teste: /^\/robo-saude\/lembretes$/, perfis: 'TODOS' },
   { teste: /^\/robo-saude(\/|$)/, perfis: ['ADMIN'] },
-  // JARVIS: o feed de sugestões aparece no Meu Dashboard de todo mundo; o resto é só do gestor
-  { teste: /^\/jarvis\/feed$/, perfis: 'TODOS' },
-  { teste: /^\/jarvis(\/|$)/, perfis: ['ADMIN'] },
   // Robô de e-mail dos bancos: mexe em dinheiro, então é só do gestor
   { teste: /^\/email-banco(\/|$)/, perfis: ['ADMIN'] },
-  // Lançamentos automáticos (bot + revisão): Confio mexe no saldo, então a tela é só do gestor.
-  // A chave de API entra como ADMIN e o escopo "lancamentos-automaticos" é que limita o bot.
-  { teste: /^\/lancamentos-automaticos(\/|$)/, perfis: ['ADMIN'] },
   { teste: /^\/notas-fiscais\/inutilizar/, perfis: GESTAO },
   { teste: /^\/whatsapp\/(conectar|desconectar)/, perfis: GESTAO },
   { metodos: MUT, teste: /^\/templates-notificacao(\/|$)/, perfis: GESTAO },
@@ -112,6 +106,8 @@ const REGRAS: Regra[] = [
   { teste: /^\/dashboard(\/|$)/, perfis: ['ADMIN'] },
 
   // ---- operação (todos os perfis autenticados)
+  // sessão deslizante: qualquer pessoa logada renova o próprio token
+  { metodos: M('POST'), teste: /^\/auth\/renovar$/, perfis: 'TODOS' },
   // pedidos de venda, de compra e OS: todos os funcionários
   { metodos: MUT, teste: /^\/(vendas|compras|ordens-servico|contatos)(\/|$)/, perfis: OPERACAO },
   { teste: /.*/, perfis: 'TODOS' },

@@ -10,20 +10,27 @@ import { AppError, NotFound } from '../../lib/errors.js';
 import { eventos } from '../../core/eventos.js';
 import { obterProvedor } from './provedor.js';
 import { gerarDanfe, gerarDanfeNfce } from './danfe.js';
-import type { NotaCompleta } from './xml.js';
+import { CHAVE_INF_CPL_PADRAO, type NotaCompleta } from './xml.js';
 
 const INCLUDE_NOTA = {
   itens: { orderBy: { numeroItem: 'asc' as const } },
   contato: true,
   eventos: { orderBy: { data: 'desc' as const } },
-  venda: { select: { id: true, numero: true } },
+  venda: {
+    select: {
+      id: true,
+      numero: true,
+      parcelas: { select: { dataVencimento: true, valor: true, formaPagamento: { select: { nome: true, tipo: true, codigoFiscal: true } } } },
+    },
+  },
   os: { select: { id: true, numero: true } },
 };
 
 export async function carregarNota(id: number): Promise<NotaCompleta & { eventos: any[] }> {
   const nota = await prisma.notaFiscal.findUnique({ where: { id }, include: INCLUDE_NOTA });
   if (!nota) throw new NotFound('Nota fiscal');
-  return nota as any;
+  const cfg = await prisma.configuracao.findUnique({ where: { chave: CHAVE_INF_CPL_PADRAO } }).catch(() => null);
+  return { ...(nota as any), infCplPadrao: cfg ? cfg.valor : undefined };
 }
 
 export async function empresa() {
@@ -49,7 +56,7 @@ export function caminhoDanfe(chave: string) {
 }
 
 /** Gera (ou regenera) o PDF do DANFE e salva em storage/danfe/<chave>.pdf */
-export async function gerarPdfDanfe(notaId: number): Promise<{ buffer: Buffer; caminho: string | null }> {
+export async function gerarPdfDanfe(notaId: number): Promise<{ buffer: Buffer; caminho: string | null; nota: Awaited<ReturnType<typeof carregarNota>> }> {
   const nota = await carregarNota(notaId);
   const emp = await empresa();
   const buffer = nota.modelo === 65 ? await gerarDanfeNfce(emp, nota) : await gerarDanfe(emp, nota);
@@ -59,7 +66,7 @@ export async function gerarPdfDanfe(notaId: number): Promise<{ buffer: Buffer; c
     fs.writeFileSync(caminho, buffer);
     await prisma.notaFiscal.update({ where: { id: notaId }, data: { danfePath: `/uploads/danfe/${nota.chave}.pdf` } });
   }
-  return { buffer, caminho };
+  return { buffer, caminho, nota };
 }
 
 export async function transmitir(notaId: number) {
@@ -93,7 +100,12 @@ export async function transmitir(notaId: number) {
   try {
     r = await provedor.transmitir(nota, emp);
   } catch (e: any) {
-    await prisma.notaFiscal.update({ where: { id: notaId }, data: { situacao: 'ERRO', motivo: String(e?.message || e).slice(0, 1000), cStat: e?.code || 'ERRO' } });
+    // barrada antes de enviar (schema): a nota continua como estava (pendente/rejeitada), com o campo apontado no motivo
+    const antesDeEnviar = e?.code === 'XML_SCHEMA';
+    await prisma.notaFiscal.update({
+      where: { id: notaId },
+      data: { situacao: antesDeEnviar ? nota.situacao : 'ERRO', motivo: String(e?.message || e).slice(0, 1000), cStat: antesDeEnviar ? nota.cStat : e?.code || 'ERRO' },
+    });
     throw e;
   }
 

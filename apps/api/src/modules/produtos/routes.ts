@@ -10,6 +10,8 @@ import { arredondar, dataSchema, paginacaoSchema, paginar, respostaPaginada } fr
 import { boolQuery, idDe } from '../comum/zod.js';
 import { depositoPadraoId, entradaTransferencia, mapaEstoque, movimentarEstoque, movimentaEstoque, saldosDoProduto } from '../comum/estoque.js';
 import { intervalo } from '../comum/datas.js';
+import { sugerirPrazo } from '../documentos/classificar.js';
+import { CHAVE_GARANTIA_PADRAO, GARANTIA_PADRAO_MESES } from '../documentos/prazo.js';
 
 const texto = z.string().trim().nullable().optional();
 
@@ -29,6 +31,12 @@ const produtoSchema = z.object({
   estoqueMinimo: z.coerce.number().min(0).default(0),
   controlaEstoque: z.boolean().default(true),
   garantiaDias: z.coerce.number().int().min(0).default(90),
+  /** meses sugeridos na venda. Vazio = categoria ou padrão da loja. */
+  garantiaMeses: z.preprocess((v) => {
+    if (v === undefined) return undefined;
+    if (v === null || v === '' || v === 0 || v === '0') return null;
+    return v;
+  }, z.number().int().min(1).max(120).nullable().optional()),
   ativo: z.boolean().default(true),
   ncm: texto,
   cest: texto,
@@ -49,6 +57,17 @@ const produtoSchema = z.object({
 });
 
 const PERFIS_EDICAO = ['ADMIN', 'GERENTE', 'VENDEDOR', 'TECNICO'] as const;
+
+async function padraoMeses() {
+  const c = await prisma.configuracao.findUnique({ where: { chave: CHAVE_GARANTIA_PADRAO } }).catch(() => null);
+  const n = Number(c?.valor);
+  return Number.isInteger(n) && n >= 1 && n <= 120 ? n : GARANTIA_PADRAO_MESES;
+}
+
+function comSugestao<T extends { nome: string; tipo?: string | null; garantiaMeses?: number | null; garantiaDias?: number | null; categoria?: { nome?: string | null; garantiaMeses?: number | null } | null }>(p: T, padrao: number) {
+  const s = sugerirPrazo(p, padrao);
+  return { ...p, garantiaSugeridaValor: s.valor, garantiaSugeridaUnidade: s.unidade, garantiaSugeridaOrigem: s.origem };
+}
 
 export default async function produtosRoutes(app: FastifyInstance) {
   const edicao = { preHandler: app.exigirPerfil(...PERFIS_EDICAO) };
@@ -85,7 +104,7 @@ export default async function produtosRoutes(app: FastifyInstance) {
     // filtro de estoque exige calcular o estoqueTotal (soma por depósito que conta);
     // para isso lista todos os candidatos e pagina em memória.
     if (q.estoque) {
-      const todos = await prisma.produto.findMany({ where: { ...where, tipo: 'P', controlaEstoque: true }, orderBy: { nome: 'asc' }, include: { categoria: { select: { id: true, nome: true } } } });
+      const todos = await prisma.produto.findMany({ where: { ...where, tipo: 'P', controlaEstoque: true }, orderBy: { nome: 'asc' }, include: { categoria: { select: { id: true, nome: true, garantiaMeses: true } } } });
       const mapa = await mapaEstoque(prisma, todos.map((p) => p.id));
       const comEstoque = todos.map((p) => ({ ...p, estoqueTotal: mapa.get(p.id)?.estoqueTotal ?? 0, estoqueReservado: mapa.get(p.id)?.estoqueReservado ?? 0 }));
       const filtrados = comEstoque.filter((p) => {
@@ -102,16 +121,18 @@ export default async function produtosRoutes(app: FastifyInstance) {
         return true;
       });
       const { skip, take } = paginar(q);
-      return respostaPaginada(filtrados.slice(skip, skip + take), filtrados.length, q);
+      const padrao = await padraoMeses();
+      return respostaPaginada(filtrados.slice(skip, skip + take).map((p) => comSugestao(p, padrao)), filtrados.length, q);
     }
 
     const [total, data] = await Promise.all([
       prisma.produto.count({ where }),
-      prisma.produto.findMany({ where, ...paginar(q), orderBy, include: { categoria: { select: { id: true, nome: true } } } }),
+      prisma.produto.findMany({ where, ...paginar(q), orderBy, include: { categoria: { select: { id: true, nome: true, garantiaMeses: true } } } }),
     ]);
     const mapa = await mapaEstoque(prisma, data.map((p) => p.id));
+    const padrao = await padraoMeses();
     return respostaPaginada(
-      data.map((p) => ({ ...p, estoqueTotal: mapa.get(p.id)?.estoqueTotal ?? 0, estoqueReservado: mapa.get(p.id)?.estoqueReservado ?? 0 })),
+      data.map((p) => comSugestao({ ...p, estoqueTotal: mapa.get(p.id)?.estoqueTotal ?? 0, estoqueReservado: mapa.get(p.id)?.estoqueReservado ?? 0 }, padrao)),
       total,
       q,
     );
@@ -119,15 +140,15 @@ export default async function produtosRoutes(app: FastifyInstance) {
 
   app.get('/api/v1/produtos/:id', async (req) => {
     const id = idDe(req);
-    const p = await prisma.produto.findUnique({ where: { id }, include: { categoria: { select: { id: true, nome: true } } } });
+    const p = await prisma.produto.findUnique({ where: { id }, include: { categoria: { select: { id: true, nome: true, garantiaMeses: true } } } });
     if (!p) throw new NotFound('Produto');
     const { saldos, estoqueTotal, estoqueReservado } = await saldosDoProduto(prisma, id);
-    return {
+    return comSugestao({
       ...p,
       estoqueTotal,
       estoqueReservado,
       saldos: saldos.map((s) => ({ depositoId: s.depositoId, deposito: s.deposito.nome, desconsiderarSaldo: s.deposito.desconsiderarSaldo, saldo: s.saldo, reservado: s.reservado })),
-    };
+    }, await padraoMeses());
   });
 
   app.get('/api/v1/produtos/:id/movimentos', async (req) => {

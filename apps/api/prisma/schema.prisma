@@ -401,6 +401,8 @@ model Contato {
 model CategoriaProduto {
   id       Int                @id @default(autoincrement())
   nome     String
+  /// prazo sugerido na venda, em meses. Vazio = o produto ou o padrão da loja.
+  garantiaMeses Int?
   pai      CategoriaProduto?  @relation("CategoriaPai", fields: [paiId], references: [id])
   paiId    Int?
   filhas   CategoriaProduto[] @relation("CategoriaPai")
@@ -427,6 +429,8 @@ model Produto {
   estoqueMinimo      Float             @default(0)
   controlaEstoque    Boolean           @default(true)
   garantiaDias       Int               @default(90)
+  /// prazo sugerido na venda, em meses. Vazio = usa a categoria ou o padrão da loja.
+  garantiaMeses      Int?
   ativo              Boolean           @default(true)
   // ---- Fiscal
   ncm                String?
@@ -472,6 +476,7 @@ model Produto {
   nfItens     NotaFiscalItem[]
   consignacao Consignacao?
 
+  /// Relação órfã: a central de anúncios saiu do código. A tabela fica no banco (sem DROP).
   jarvisAnuncios JarvisAnuncio[]
   anuncios       Anuncio[]
 
@@ -733,6 +738,10 @@ model Venda {
   custoTotal            Float                @default(0)
   /// custo interno de logística da venda (frete pago, motoboy, envio) — nunca sai para o cliente
   custoLogistica        Float                @default(0)
+  /// prazo geral da venda. Vazio = venda antiga (cada item segue a regra de sempre).
+  garantiaValor         Int?
+  /// MESES | DIAS
+  garantiaUnidade       String?
   observacoes           String?
   observacoesInternas   String?
   // ---- transporte
@@ -791,9 +800,13 @@ model VendaItem {
   comissaoValor  Float    @default(0)
   /// nº de série / IMEI do aparelho vendido (sai no certificado de garantia)
   numeroSerie    String?
-  /// prazo de garantia confirmado pelo vendedor na hora de imprimir o certificado (3, 6 ou 12
-  /// meses). Vazio = vale a regra automática (12 meses novo / 3 meses seminovo).
+  /// prazo de garantia confirmado pelo vendedor (meses). Vazio = vale garantiaValor/Unidade
+  /// ou, se os dois também estiverem vazios, a regra antiga.
   garantiaMeses  Int?
+  /// prazo deste item. Vazio + garantiaMeses vazio = venda antiga.
+  garantiaValor   Int?
+  /// MESES | DIAS
+  garantiaUnidade String?
   ordem          Int      @default(0)
 
   alocacoesCompra AlocacaoCompra[]
@@ -2054,7 +2067,10 @@ model PushAssinatura {
 }
 
 // ---------------------------------------------------------------------
-// JARVIS — agente do gestor para R$ 1 milhão livres no caixa (docs/JARVIS.md)
+// JARVIS — tabelas órfãs de propósito.
+// Rotas, worker e telas saíram do código. Os models ficam no schema para
+// o banco não perder as linhas: não há migração de DROP. Nenhum módulo
+// lê ou grava estas tabelas até o Thiago autorizar apagar os dados.
 // ---------------------------------------------------------------------
 
 /// Foto do caixa livre a cada rodada do worker (gráfico de evolução do painel /jarvis)
@@ -2173,7 +2189,7 @@ model JarvisConfig {
   ultimoErro         String?
   atualizadoEm       DateTime  @updatedAt
 
-  // ---- Mercado Livre (docs/JARVIS.md §8). Segredos com enc: (AES-256-GCM / APP_SECRET)
+  // ---- Mercado Livre (credencial antiga, órfã). Segredos com enc: (AES-256-GCM / APP_SECRET)
   mlClientId     String?
   mlClientSecret String?
   mlAccessToken  String?
@@ -2267,7 +2283,7 @@ model EmailBancoMensagem {
   @@index([recebidoEm])
 }
 
-/// CENTRAL DE ANÚNCIOS (docs/JARVIS.md §9) — um anúncio montado uma vez, publicado por canal.
+/// CENTRAL DE ANÚNCIOS (tabela órfã) — um anúncio montado uma vez, publicado por canal.
 /// Canal com API oficial publica sozinho; canal sem API vira "kit pronto" para alguém publicar
 /// em um minuto. Automatizar site logado por navegador derruba a conta — não é feito aqui.
 model JarvisAnuncio {
@@ -2361,10 +2377,10 @@ model Anuncio {
 }
 
 // ---------------------------------------------------------------------
-// LANÇAMENTOS AUTOMÁTICOS (bot lê e-mail de banco → fila de revisão)
-// Pendente novo: não cria movimento e o saldo não muda.
-// Confio de um lançamento novo cria o movimento (ou a transferência). Contestar não mexe em dinheiro.
-// jaLancado: o dinheiro já entrou pelo caminho normal. Confio só confirma. Contestar pede estorno manual.
+// LANÇAMENTOS AUTOMÁTICOS — a tela, a API e o escopo saíram.
+// A tabela fica de propósito: linhas PENDENTE, CONFIADO e CONTESTADO
+// continuam no banco até o Thiago autorizar apagar. Nenhum código novo grava aqui.
+// Movimento já criado por um Confio antigo segue no caixa (MovimentoFinanceiro).
 // ---------------------------------------------------------------------
 
 model LancamentoAutomatico {

@@ -47,6 +47,13 @@ function portaLivre(): Promise<number> {
 
 async function main() {
   const inicio = Date.now();
+  rodar('Nomes de arquivo dos PDFs e das impressões', NPX, ['tsx', 'testes/nome-arquivo.ts']);
+  rodar('Certificado A1: PFX legado (RC2/3DES) e PFX moderno (AES) abrem para o TLS e para a assinatura', NPX, ['tsx', 'testes/certificado-pfx.ts']);
+  rodar('NF-e à vista sem cobrança, xPag em tPag 99 e DANFE A4 em 1 folha', NPX, ['tsx', 'testes/nfe-cobranca-pagamento.ts']);
+  rodar('NF-e: vencimento das duplicatas pelas parcelas e rateio do desconto global', NPX, ['tsx', 'testes/nfe-dup-vencimento.ts']);
+  rodar('NF-e: IE do destinatário sem dígitos (225) e linha livre vinculada ao produto', NPX, ['tsx', 'testes/nfe-ie-destinatario.ts']);
+  rodar('NF-e: lote validado no XSD oficial antes de enviar à SEFAZ', NPX, ['tsx', 'testes/nfe-xsd-previo.ts']);
+  rodar('Prazo de garantia: data (meses, dias, virada e bissexto) e venda antiga', NPX, ['tsx', 'testes/garantia-prazo.ts']);
   if (!RAPIDO) {
     rodar('Tipos da API (TypeScript)', NPX, ['tsc', '-p', 'tsconfig.json', '--noEmit']);
     rodar('Tipos da tela (TypeScript)', NPX, ['tsc', '--noEmit', '-p', 'tsconfig.json'], { cwd: WEB });
@@ -72,8 +79,6 @@ async function main() {
     ROBO_SAUDE: 'off',
     // link do Mercado Pago: os testes simulam a preferência e não geram cobrança
     MERCADOPAGO_MOCK: '1',
-    // idem o JARVIS: a rodada de 30 min só acontece quando o teste manda
-    JARVIS: 'off',
   };
   const base = `http://127.0.0.1:${porta}`;
   console.log(`\nBanco de teste: ${pasta} · API de teste: ${base}`);
@@ -107,6 +112,7 @@ async function main() {
     rodar('Vendas: custo do produto e logística internos (fora do cliente) + ordem do contas a pagar', NPX, ['tsx', 'testes/venda-custos.ts', base]);
     rodar('Venda paga na hora entra no caixa + ajuste de saldo fora do DRE + DRE', NPX, ['tsx', 'testes/pago-na-hora.ts', base]);
     rodar('Fechar a venda: custo, frete e taxa saem do caixa; DAS é previsão e o real abate', NPX, ['tsx', 'testes/saidas-venda.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
+    rodar('Compra já paga ao finalizar não lança o CMV de novo; a correção com prévia estorna o duplicado', NPX, ['tsx', 'testes/cmv-compra.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
     rodar('Fechar venda com 6.000 movimentos: a transação não varre o caixa e não estoura em 5 s', NPX, ['tsx', 'testes/transacao-venda.ts'], { env: { TZ: 'America/Sao_Paulo', TRILHA_AUDITORIA: 'off', REGISTRAR_QUERIES: '1' } });
     rodar('Link do Mercado Pago: até 12x, juros do cliente, sem cobrança real', NPX, ['tsx', 'testes/link-pagamento.ts', base], { env: { DATABASE_URL: env.DATABASE_URL } });
     rodar('Venda cancelada/excluída desfaz a compra registrada ao finalizar (dinheiro volta ao banco)', NPX, ['tsx', 'testes/venda-cancelada-compra.ts', base]);
@@ -116,13 +122,11 @@ async function main() {
     rodar('Consignação: contrato, assinatura pelo celular, desconto autorizado, venda na hora, diárias em dias úteis, quitação, retirada e vitrine do site', NPX, ['tsx', 'testes/consignacao.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Vitrine da equipe: anúncio próprio do técnico (33%) e do vendedor (20%) com comissão sobre o lucro', NPX, ['tsx', 'testes/anuncios.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Caixinhas (Nubank): por dia, sugestão de hoje, guardar/retirar fora do DRE + avisos do gestor', NPX, ['tsx', 'testes/caixinhas.ts', base]);
-    rodar('JARVIS: conserto pronto não retirado e orçamento parado viram sugestão com número real', NPX, ['tsx', 'testes/jarvis-caixa-parado.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Meu Dashboard: vendedor/técnico sem lucro, técnico que vende, alertas "Corrija", lembretes, metas e desafios de técnico, ver como', NPX, ['tsx', 'testes/meu-dashboard.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Robô de NF: NCM automático, cliente completo, Pronto pra NF, emitir com um clique, CFOP fora do estado', NPX, ['tsx', 'testes/robo-nf.ts', base]);
     rodar('Documentos da venda: recibo 80mm/A4, certificados de garantia, termo, licenças e versículo', NPX, ['tsx', 'testes/documentos.ts', base]);
     rodar('Porta do site: PDV, JUL.IA (orçamento e pedido em aberto), vendas por dia e por período', NPX, ['tsx', 'testes/integracao-site.ts', base], { env: { TZ: 'America/Sao_Paulo', SITE_CHAVE_INTEGRACAO: env.SITE_CHAVE_INTEGRACAO } });
     rodar('API externa: chaves, permissões, MCP para agentes de IA e webhooks', NPX, ['tsx', 'testes/api-externa.ts', base]);
-    rodar('Lançamentos automáticos: bot registra e-mail de banco pendente, sem saldo até o Confio', NPX, ['tsx', 'testes/lancamentos-automaticos.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Open Finance por conta: token sem segredo, vínculo na conta existente, sincronizar e desconectar', NPX, ['tsx', 'testes/open-finance.ts', base]);
     rodar('API externa: varredura — toda rota aberta para chave está documentada', NPX, ['tsx', 'testes/api-cobertura.ts'], { env });
     if (!RAPIDO) rodar('Campo de custo escondido: digitar o custo depois de clicar no olho grava o valor certo', NPX, ['tsx', 'testes/campo-custo.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
@@ -130,16 +134,15 @@ async function main() {
     if (!RAPIDO) rodar('Layout em celular, tablet e computador (nada vaza da tela ou do card)', NPX, ['tsx', 'testes/layout.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Robô da Saúde: corrige sozinho, sugere com 1 clique, ignora, só ADMIN', NPX, ['tsx', 'testes/robo-saude.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
     rodar('Lembretes de custo: OS com os campos da venda, lembrete ao fechar, robô avisa técnicos e vendedores, DRE', NPX, ['tsx', 'testes/lembretes-custo.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
-    rodar('JARVIS: caixa livre, regras, sugestões (aceitar/adiar/recusar), feed por perfil, só ADMIN', NPX, ['tsx', 'testes/jarvis.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
-    rodar('Voz do JARVIS: fala por frases, resposta curta por voz e desistência rápida quando o PC não responde', NPX, ['tsx', 'testes/jarvis-voz.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
     rodar('Robô de e-mail dos bancos: parsers reais (SumUp/Asaas), trava de DKIM, baixa 1:1, senha mascarada, só ADMIN', NPX, ['tsx', 'testes/email-banco.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
-    rodar('Central de Anúncios: canais de API x kit, rascunho sem IA, nada publicado sem publicar', NPX, ['tsx', 'testes/jarvis-anuncios.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
-    rodar('Mercado Livre: OAuth, callback público, secret escondido, publicar sem conta não mente', NPX, ['tsx', 'testes/jarvis-mercadolivre.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
     rodar('Chat da equipe: direta, sala privada, áudio, lida, WebSocket/polling, chamadas de voz e vídeo, push, ADMIN lê tudo, chamar atenção', NPX, ['tsx', 'testes/chat.ts', base]);
     rodar('Painel de auditoria: senha do dia, trilha antes/depois (itens e cascata), ao vivo, funcionários, reversão e refazer, agentes', NPX, ['tsx', 'testes/auditoria.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Links: todo link do sistema leva a uma tela que existe', NPX, ['tsx', 'testes/links.ts', base]);
     rodar('Orçamento vira venda ao mudar a etapa; kanban cria coluna e pula etapa; cliente e perfil', NPX, ['tsx', 'testes/thiago-orcamento-os-perfil.ts', base]);
+    rodar('Cliente e fornecedor no mesmo contato: documento único, busca comercial e promoção para AMBOS', NPX, ['tsx', 'testes/contato-papel.ts', base]);
+    if (!RAPIDO) rodar('Tela: Usar este contato quando o CPF já existe (compra, venda e OS)', NPX, ['tsx', 'testes/contato-papel-tela.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Integridade dos dados depois dos testes (Saúde do sistema)', NPX, ['tsx', 'testes/integridade.ts', base]);
+    rodar('Sessão de 30 dias: renovar, senha errada, token vencido e senha com 8 caracteres', NPX, ['tsx', 'testes/sessao.ts', base], { env: { TZ: 'America/Sao_Paulo', JWT_SECRET: env.JWT_SECRET } });
     // por último: manda lixo em todas as rotas (pode bagunçar os dados de teste)
     rodar('Robustez: todas as rotas da API com dados errados e sem login (nunca 500)', NPX, ['tsx', 'testes/robustez.ts'], { env });
 

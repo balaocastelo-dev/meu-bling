@@ -7,6 +7,7 @@
  *   POST /api/v1/produtos/:id/confirmar-ncm    confirma o NCM sugerido pelo robô (um clique)
  *   GET  /api/v1/robo-nf/painel                prontas / pendentes / NCM para confirmar
  *   GET  /api/v1/robo-nf/vendas                lista das vendas por status do robô
+ *   GET  /api/v1/robo-nf/sugerir-ncm           sugere o NCM só pelo nome (cadastro rápido; não grava nada)
  *   POST /api/v1/robo-nf/varrer                força uma varredura (gestão)
  */
 import type { FastifyInstance } from 'fastify';
@@ -21,7 +22,7 @@ import { registrarServico } from '../../core/servicos.js';
 import { carregarVenda, exigirPedido, gerarNfeDaVenda } from '../vendas/service.js';
 import { transmitir } from '../../integracoes/fiscal/service.js';
 import { agendarConferencia, conferirVenda, DIAS_VARREDURA, estadoAtual, estadoDoRegistro, painel, preencherCatalogo, varrer } from './motor.js';
-import { formatarNcm } from './ncm.js';
+import { formatarNcm, ncmPorRegra, ncmValido, ncmVigente, normalizar } from './ncm.js';
 
 const idDe = (req: any) => {
   const id = Number(req.params?.id);
@@ -113,6 +114,29 @@ export default async function roboNfRoutes(app: FastifyInstance) {
     }
   });
 
+  // um clique: linha livre da venda/OS passa a apontar para o produto cadastrado (só o vínculo; não mexe em estoque nem contas)
+  app.post('/api/v1/robo-nf/vincular-item', async (req) => {
+    const body = z
+      .object({ tipo: z.enum(['VENDA', 'OS']), itemId: z.number().int().positive(), produtoId: z.number().int().positive() })
+      .parse(req.body || {});
+    const produto = await prisma.produto.findUnique({ where: { id: body.produtoId }, select: { id: true, nome: true, tipo: true, ativo: true } });
+    if (!produto || produto.tipo !== 'P') throw new AppError('Produto não encontrado (ou é serviço).', 404, 'PRODUTO_INEXISTENTE');
+    if (body.tipo === 'VENDA') {
+      const item = await prisma.vendaItem.findUnique({ where: { id: body.itemId }, select: { id: true, vendaId: true, produtoId: true } });
+      if (!item) throw new NotFound('Item da venda');
+      if (item.produtoId && item.produtoId !== produto.id) throw new AppError('Este item já está ligado a outro produto.', 422, 'ITEM_JA_VINCULADO');
+      await prisma.vendaItem.update({ where: { id: item.id }, data: { produtoId: produto.id } });
+      await auditar(req, 'Venda', item.vendaId, 'ACAO', { acao: 'vincularLinhaLivre', itemId: item.id, produtoId: produto.id });
+      return { ok: true, estado: await conferirVenda(item.vendaId) };
+    }
+    const item = await prisma.ordemServicoItem.findUnique({ where: { id: body.itemId }, select: { id: true, osId: true, produtoId: true } });
+    if (!item) throw new NotFound('Item da OS');
+    if (item.produtoId && item.produtoId !== produto.id) throw new AppError('Este item já está ligado a outro produto.', 422, 'ITEM_JA_VINCULADO');
+    await prisma.ordemServicoItem.update({ where: { id: item.id }, data: { produtoId: produto.id } });
+    await auditar(req, 'OrdemServico', item.osId, 'ACAO', { acao: 'vincularLinhaLivre', itemId: item.id, produtoId: produto.id });
+    return { ok: true };
+  });
+
   // confirma o NCM sugerido pelo robô (vale para todas as vendas do produto)
   app.post('/api/v1/produtos/:id/confirmar-ncm', async (req) => {
     const id = idDe(req);
@@ -130,6 +154,22 @@ export default async function roboNfRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/v1/robo-nf/painel', async () => painel());
+
+  // sugestão de NCM só pelo nome, para o cadastro rápido da pendência: só sugere, nunca grava.
+  // Camadas 2 (mesmo nome) e 3 (tabela) do robô — sem produto cadastrado não há histórico.
+  // Sem regra para o nome (ex.: licença/software), devolve null e o campo NCM fica vazio.
+  app.get('/api/v1/robo-nf/sugerir-ncm', async (req) => {
+    const q = z.object({ nome: z.string().trim().min(2).max(200) }).parse(req.query);
+    const nomeNorm = normalizar(q.nome);
+    if (nomeNorm.length >= 6) {
+      const parecidos = await prisma.produto.findMany({ where: { ativo: true, tipo: 'P', ncm: { not: null } }, select: { nome: true, ncm: true, ncmOrigem: true }, take: 50 });
+      const igual = parecidos.find((p) => normalizar(p.nome) === nomeNorm && ncmValido(p.ncm) && ncmVigente(p.ncm) !== false && p.ncmOrigem !== 'SUGERIDO');
+      if (igual) return { ncm: somenteDigitos(igual.ncm), origem: 'HISTORICO', motivo: 'mesmo NCM de outro produto com o mesmo nome' };
+    }
+    const r = ncmPorRegra(q.nome);
+    if (r) return { ncm: r.ncm, origem: r.confianca === 'alta' ? 'TABELA' : 'SUGERIDO', motivo: `pelo tipo de produto (${r.rotulo})` };
+    return null;
+  });
 
   app.get('/api/v1/robo-nf/vendas', async (req) => {
     const q = z.object({ status: z.enum(['PRONTA', 'PENDENTE', 'EMITIDA']).default('PRONTA'), limite: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);

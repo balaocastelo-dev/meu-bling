@@ -18,6 +18,7 @@ import { useAuth } from '@/stores/auth';
 import { FotoProduto, SeloProntaEntrega } from '@/components/compartilhados/ProdutoSite';
 import { FinalizarVendaModal } from '@/components/compartilhados/FinalizarVenda';
 import { PosVendaImpressao } from '@/components/compartilhados/PosVendaImpressao';
+import { EditorGarantiaVenda } from '@/components/compartilhados/GarantiaVenda';
 import { LinkPagamento } from '@/components/compartilhados/LinkPagamento';
 import { CobrancaAsaas } from '@/components/compartilhados/CobrancaAsaas';
 import { AvisoCadastroIncompleto } from '@/components/compartilhados/AvisoCadastroIncompleto';
@@ -349,6 +350,7 @@ export default function VendaDetalhe() {
                           <span className="flex items-center gap-2">
                             {it.codigo && <span className="text-xs text-slate-400">{it.codigo}</span>}
                             {it.produto?.prontaEntrega && <SeloProntaEntrega compacto />}
+                            {it.garantiaEfetiva && <span className="text-xs text-emerald-700">Garantia: {it.garantiaEfetiva.texto.replace(' (1 ano)', '')}</span>}
                           </span>
                         </div>
                       </div>
@@ -362,6 +364,14 @@ export default function VendaDetalhe() {
                 ))}
               </tbody>
             </table>
+            <EditorGarantiaVenda
+              vendaId={venda.id}
+              dataVenda={venda.data}
+              garantiaValor={venda.garantiaValor}
+              garantiaUnidade={venda.garantiaUnidade}
+              antiga={!venda.garantiaValor && venda.itens.every((i) => !i.garantiaValor && !i.garantiaMeses)}
+              itens={venda.itens}
+            />
             </div>
           )}
           {aba === 'parcelas' && (

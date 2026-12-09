@@ -3,7 +3,6 @@
  */
 import type { LucideIcon } from 'lucide-react';
 import {
-  Bot,
   PiggyBank,
   FileSignature,
   Banknote,
@@ -18,7 +17,6 @@ import {
   FileCode2,
   FileText,
   HardHat,
-  Inbox,
   Landmark,
   LayoutDashboard,
   MessageCircle,
@@ -64,8 +62,6 @@ export const MENU: GrupoMenu[] = [
   {
     titulo: 'Início',
     itens: [
-      // JARVIS: o agente do gestor (caminho até R$ 1 milhão livres no caixa) — primeiro item do menu
-      { rotulo: 'JARVIS', para: '/jarvis', icone: Bot, perfis: ['ADMIN'] },
       // Meu Dashboard: todo mundo tem o seu (vendedor, técnico, gerente; o gestor vê o completo com lucro)
       { rotulo: 'Meu Dashboard', para: '/', icone: LayoutDashboard, alias: ['/meu-dashboard'] },
       // os outros dashboards (com lucro): só o dono (ADMIN)
@@ -114,7 +110,6 @@ export const MENU: GrupoMenu[] = [
       { rotulo: 'Contas a receber', para: '/financeiro/receber', icone: Wallet, perfis: FIN },
       { rotulo: 'Contas a pagar', para: '/financeiro/pagar', icone: Banknote, perfis: FIN },
       { rotulo: 'Bancos & conciliação', para: '/financeiro/bancos', icone: Landmark, perfis: FIN },
-      { rotulo: 'Lançamentos automáticos', para: '/financeiro/lancamentos-automaticos', icone: Inbox, perfis: ['ADMIN'] },
       { rotulo: 'Empréstimos', para: '/financeiro/emprestimos', icone: HandCoins, perfis: FIN },
       { rotulo: 'Carnês', para: '/financeiro/carnes', icone: BookOpen, perfis: FIN },
       { rotulo: 'Fluxo de caixa', para: '/financeiro/fluxo-caixa', icone: ChartLine, perfis: FIN },
@@ -168,7 +163,6 @@ export const CONFIG_ITENS: { rotulo: string; para: string; descricao: string; pe
   { rotulo: 'Depósitos', para: '/configuracoes/depositos', descricao: 'Locais de estoque e distribuidores' },
   { rotulo: 'Contas financeiras', para: '/configuracoes/contas-financeiras', descricao: 'Caixa, bancos e cartões' },
   { rotulo: 'E-mail (SMTP)', para: '/configuracoes/smtp', descricao: 'Servidor de envio e teste', perfis: ['ADMIN'] },
-  { rotulo: 'JARVIS', para: '/configuracoes/jarvis', descricao: 'Meta de caixa, chave da IA e regras de preço de usado', perfis: ['ADMIN'] },
   { rotulo: 'WhatsApp', para: '/configuracoes/whatsapp', descricao: 'O QR Code principal da loja — um número para o sistema inteiro', perfis: ['ADMIN'] },
   { rotulo: 'Mercado Pago', para: '/configuracoes/mercado-pago', descricao: 'Link de pagamento nos pedidos', perfis: ['ADMIN'] },
   { rotulo: 'Asaas', para: '/configuracoes/asaas', descricao: 'Boleto, PIX e cobrança automática da venda', perfis: ['ADMIN'] },

@@ -8,7 +8,24 @@
  *
  *   npx tsx testes/garantia-e-excluir-venda.ts http://localhost:3333
  */
+import zlib from 'node:zlib';
 import { encerrar, entrar, hoje, secao, SUF, verifica } from './lib.js';
+
+/** O PDFKit comprime o texto e grava as letras em hexadecimal. */
+function textoPdf(buf: Buffer) {
+  const s = buf.toString('latin1');
+  let cru = '';
+  const re = /stream\r?\n([\s\S]*?)endstream/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) {
+    try {
+      cru += zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
+    } catch {
+      cru += m[1];
+    }
+  }
+  return [...cru.matchAll(/<([0-9A-Fa-f]+)>/g)].map((x) => Buffer.from(x[1], 'hex').toString('latin1')).join('');
+}
 
 async function main() {
   const adm = await entrar('admin@balao.info', 'admin123');
@@ -73,6 +90,51 @@ async function main() {
   verifica((await adm.get(`/vendas/${venda.id}/documentos/resumo`)).certificados[0].garantiaMeses === 3, 'dá para voltar para 3 meses');
   await adm.put(`/vendas/${venda.id}/documentos/garantia`, { itens: [{ itemId: cert.itemId, meses: 9 }] }, 400);
   await adm.put(`/vendas/${venda.id}/documentos/garantia`, { itens: [{ itemId: 999999, meses: 6 }] }, 422);
+
+  secao('Emissão com prazo por item e correção de venda já emitida');
+  const mouse = await adm.post('/produtos', { nome: `Mouse sem fio ${SUF}`, preco: 80, precoCusto: 30, ncm: '84716053', garantiaMeses: 3 }, 201);
+  const mista = await adm.post(
+    '/vendas',
+    {
+      contatoId: cli.id,
+      data: '2026-11-21',
+      garantiaValor: 3,
+      garantiaUnidade: 'MESES',
+      itens: [
+        { produtoId: note.id, quantidade: 1, valorUnitario: 3500, numeroSerie: `SN-MISTA-${SUF}`, garantiaValor: 12, garantiaUnidade: 'MESES' },
+        { produtoId: mouse.id, quantidade: 1, valorUnitario: 80, garantiaValor: 45, garantiaUnidade: 'DIAS' },
+      ],
+    },
+    201,
+  );
+  const htmlMista = String(await adm.get(`/vendas/${mista.id}/documentos?formato=garantia`));
+  verifica(/12\s*meses/.test(htmlMista), 'certificado da máquina sai com 12 meses');
+  verifica(htmlMista.includes('21/11/2027'), 'a validade do certificado é 12 meses depois da venda (21/11/2027)', htmlMista.includes('21/11/2027'));
+  const a4Mista = String(await adm.get(`/vendas/${mista.id}/documentos?formato=a4`));
+  verifica(a4Mista.includes('45 dias') && a4Mista.includes('05/01/2027'), 'o acessório fica em 45 dias, até 05/01/2027', a4Mista.includes('45 dias'));
+  const pdf = await fetch((process.argv[2] || 'http://localhost:3333').replace(/\/$/, '') + `/api/v1/vendas/${mista.id}/pdf`, { headers: { authorization: `Bearer ${adm.token}` } });
+  const buf = Buffer.from(await pdf.arrayBuffer());
+  const paginas = (buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+  const texto = textoPdf(buf);
+  verifica(pdf.status === 200 && buf.subarray(0, 5).toString() === '%PDF-' && paginas === 1, 'o PDF da venda continua em 1 folha', { status: pdf.status, paginas });
+  verifica(texto.includes('12 meses') && texto.includes('45 dias') && texto.includes('21/11/2027'), 'o PDF traz 12 meses até 21/11/2027 e 45 dias', texto.includes('12 meses'));
+
+  await adm.post(`/vendas/${mista.id}/finalizar`, {});
+  const fechada = await adm.get(`/vendas/${mista.id}`);
+  const itemNote = fechada.itens.find((i: { descricao: string }) => /notebook/i.test(i.descricao));
+  const itemMouse = fechada.itens.find((i: { descricao: string }) => /mouse/i.test(i.descricao));
+  const corrigida = await adm.put(`/vendas/${mista.id}/documentos/garantia`, {
+    geral: { valor: 6, unidade: 'MESES' },
+    itens: [
+      { itemId: itemNote.id, valor: 12, unidade: 'MESES' },
+      { itemId: itemMouse.id, valor: 90, unidade: 'DIAS' },
+    ],
+  });
+  verifica(corrigida.pdfAtualizado === true, 'a venda já emitida regera o PDF', corrigida.pdfAtualizado);
+  verifica(/12 meses/.test(String(corrigida.itens?.find((i: { itemId: number }) => i.itemId === itemNote.id)?.garantia)), 'a máquina continua em 12 meses');
+  verifica(/90 dias/.test(String(corrigida.itens?.find((i: { itemId: number }) => i.itemId === itemMouse.id)?.garantia)), 'o acessório passou para 90 dias');
+  const htmlCorrigido = String(await adm.get(`/vendas/${mista.id}/documentos?formato=a4`));
+  verifica(htmlCorrigido.includes('90 dias') && htmlCorrigido.includes('19/02/2027'), 'o documento regerado usa 90 dias até 19/02/2027');
 
   // ------------------------------------------------------------------ 2. apagar venda (ADMIN)
   secao('ADMIN apaga venda de teste, estornando estoque e contas antes');

@@ -2,6 +2,9 @@
  * HTML imprimível do pedido de venda / orçamento (A4).
  */
 import { cabecalhoEmpresa, dadosEmpresa, data, enderecoLinha, esc, formatarDocumento, formatarTelefone, moeda, paginaHtml, qtd } from '../comum/html.js';
+import { garantiaDoItemDaVenda } from '../documentos/classificar.js';
+import { rotuloGarantia } from '../documentos/prazo.js';
+import { tituloDocumento } from '../comum/nome-arquivo.js';
 import { arredondar } from '../../lib/util.js';
 import type { carregarVenda } from './service.js';
 
@@ -14,18 +17,20 @@ export async function htmlVenda(v: Venda): Promise<string> {
   const descontoCalc = v.descontoTipo === 'PERCENTUAL' ? arredondar(v.totalProdutos * (v.descontoValor / 100)) : v.descontoValor;
 
   const itens = v.itens
-    .map(
-      (i, idx) => `
+    .map((i, idx) => {
+      const g = i.produto?.tipo === 'S' ? null : garantiaDoItemDaVenda(v, i);
+      const garantia = g && (g.dias || g.meses != null) ? `<div style="color:#4b5563;font-size:11px">Garantia: ${esc(rotuloGarantia(g.texto, g.validaAte))}</div>` : '';
+      return `
       <tr>
         <td class="num">${idx + 1}</td>
         <td>${esc(i.codigo || i.produto?.codigo || '')}</td>
-        <td>${esc(i.descricao)}</td>
+        <td>${esc(i.descricao)}${garantia}</td>
         <td class="num">${qtd(i.quantidade)} ${esc(i.unidade)}</td>
         <td class="num">${moeda(i.valorUnitario)}</td>
         <td class="num">${i.desconto ? moeda(i.desconto) : '-'}</td>
         <td class="num">${moeda(i.total)}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join('');
 
   const parcelas = v.parcelas
@@ -112,7 +117,7 @@ export async function htmlVenda(v: Venda): Promise<string> {
   }
   <div class="rodape">Documento sem valor fiscal. Emitido em ${data(new Date())} ${new Date().toLocaleTimeString('pt-BR')} — ${esc(emp.nome)}</div>`;
 
-  return paginaHtml(`${orcamento ? 'Orçamento' : 'Pedido de venda'} nº ${v.numero}`, corpo);
+  return paginaHtml(tituloDocumento({ tipo: orcamento ? 'Orcamento' : 'Pedido', numero: v.numero, nomePessoa: c?.nome }), corpo);
 }
 
 function fretePorConta(v: number) {

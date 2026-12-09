@@ -7,14 +7,26 @@ import { api, mensagemErro } from '@/lib/api';
 import { useCategoriasFinanceiras, useDepositos, useSituacoes, useVendedores, opcoesDe } from '@/hooks/useListas';
 import { useAuth } from '@/stores/auth';
 import { FotoProduto, SeloProntaEntrega } from '@/components/compartilhados/ProdutoSite';
-import { buscarContatos, buscarProdutos } from '@/lib/buscas';
+import { buscarContatos, buscarContatosComPapel, buscarProdutos } from '@/lib/buscas';
+import { aoEscolherPapel } from '@/lib/papel-contato';
 import { Button, DateInput, FormSkeleton, Input, MoneyInput, PageHeader, SearchSelect, Secao, Select, Textarea, ValorOculto } from '@/components/ui';
 import { ParcelasEditor, parcelasValidas } from '@/components/compartilhados/ParcelasEditor';
+import { SeletorPrazo, linhaAte } from '@/components/compartilhados/GarantiaVenda';
 import { ContatoRapidoDrawer } from '@/components/compartilhados/ContatoRapidoDrawer';
 import { AvisoCadastroIncompleto } from '@/components/compartilhados/AvisoCadastroIncompleto';
 import { useApresentacao } from '@/stores/apresentacao';
 import { arred, dataIso, hoje, moeda, rotulo } from '@/lib/format';
 import type { Contato, Produto, TipoVenda, Venda, VendaItem, VendaPayload } from '@/types';
+import type { Prazo, UnidadePrazo } from '@/lib/garantia';
+
+function sugestaoDoProduto(p: Produto, padrao: number): Prazo {
+  if (p.garantiaSugeridaValor && (p.garantiaSugeridaUnidade === 'MESES' || p.garantiaSugeridaUnidade === 'DIAS')) {
+    return { valor: p.garantiaSugeridaValor, unidade: p.garantiaSugeridaUnidade };
+  }
+  if (p.garantiaMeses) return { valor: p.garantiaMeses, unidade: 'MESES' };
+  if (p.categoria?.garantiaMeses) return { valor: p.categoria.garantiaMeses, unidade: 'MESES' };
+  return { valor: padrao, unidade: 'MESES' };
+}
 
 const ORIGENS = ['BALCAO', 'WHATSAPP', 'LOJA_VIRTUAL', 'TELEFONE', 'MARKETPLACE', 'OUTRO'] as const;
 
@@ -75,7 +87,9 @@ function deVenda(v: Venda): VendaPayload {
     fretePorConta: v.fretePorConta,
     quantidadeVolumes: v.quantidadeVolumes,
     pesoBruto: v.pesoBruto,
-    itens: v.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoUnitario ?? 0, custoInformado: !!i.custoInformado, numeroSerie: i.numeroSerie ?? null, imagemUrl: i.produto?.imagemUrl ?? null, prontaEntrega: Boolean(i.produto?.prontaEntrega) })),
+    garantiaValor: v.garantiaValor ?? null,
+    garantiaUnidade: v.garantiaUnidade ?? null,
+    itens: v.itens.map((i) => ({ produtoId: i.produtoId, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade, valorUnitario: i.valorUnitario, desconto: i.desconto, comissaoPct: i.comissaoPct, custoUnitario: i.custoUnitario ?? 0, custoInformado: !!i.custoInformado, numeroSerie: i.numeroSerie ?? null, imagemUrl: i.produto?.imagemUrl ?? null, prontaEntrega: Boolean(i.produto?.prontaEntrega), garantiaValor: i.garantiaValor ?? null, garantiaUnidade: i.garantiaUnidade ?? null, garantiaMeses: i.garantiaMeses ?? null, garantiaEfetiva: i.garantiaEfetiva ?? null })),
     parcelas: v.parcelas.map((p) => ({ dataVencimento: dataIso(p.dataVencimento), valor: p.valor, formaPagamentoId: p.formaPagamentoId, observacoes: p.observacoes ?? '', parcelasCartao: p.parcelasCartao ?? null, creditoPagador: p.creditoPagador ?? null })),
   };
 }
@@ -113,6 +127,10 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
   const [drawerCliente, setDrawerCliente] = useState(false);
   const [produtoSel, setProdutoSel] = useState<number | null>(null);
   const [erros, setErros] = useState<Record<string, string>>({});
+  const [geral, setGeral] = useState<Prazo>({ valor: 3, unidade: 'MESES' });
+  const [geralAlterado, setGeralAlterado] = useState(false);
+  const padraoQ = useQuery({ queryKey: ['garantia-padrao'], queryFn: () => api.get<{ meses: number }>('/vendas/garantia-padrao'), staleTime: 60_000 });
+  const padraoMeses = padraoQ.data?.meses ?? 3;
 
   const { data: venda, isLoading } = useQuery({ queryKey: ['venda', id], queryFn: () => api.get<Venda>(`/vendas/${id}`), enabled: editando });
 
@@ -132,10 +150,19 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
   useEffect(() => {
     if (venda) {
       setForm(deVenda(venda));
+      if (venda.garantiaValor && (venda.garantiaUnidade === 'MESES' || venda.garantiaUnidade === 'DIAS')) {
+        setGeral({ valor: venda.garantiaValor, unidade: venda.garantiaUnidade });
+      }
+      setGeralAlterado(false);
       setClienteNome(venda.contato?.nome ?? null);
       if ('tipo' in venda.contato) setCliente(venda.contato as Contato);
     }
   }, [venda]);
+
+  useEffect(() => {
+    if (editando || geralAlterado) return;
+    setGeral({ valor: padraoMeses, unidade: 'MESES' });
+  }, [padraoMeses, editando, geralAlterado]);
 
   // Depósito padrão e categoria padrão no novo
   useEffect(() => {
@@ -162,19 +189,31 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
   }, [form.itens, form.custoLogistica, totais.total]);
 
   // ---- Itens
+  const prazoVisivel = (it: VendaItem): Prazo => {
+    if (it.garantiaValor && (it.garantiaUnidade === 'MESES' || it.garantiaUnidade === 'DIAS')) return { valor: it.garantiaValor, unidade: it.garantiaUnidade };
+    if (it.garantiaEfetiva?.valor) return { valor: it.garantiaEfetiva.valor, unidade: it.garantiaEfetiva.unidade };
+    return geral;
+  };
+  const definirPrazoItem = (i: number, valor: number, unidade: UnidadePrazo) => atualizarItem(i, { garantiaValor: valor, garantiaUnidade: unidade, garantiaMeses: unidade === 'MESES' ? valor : null });
+  const aplicarGeral = () => {
+    setGeralAlterado(true);
+    setForm((f) => ({ ...f, itens: f.itens.map((it) => ({ ...it, garantiaValor: geral.valor, garantiaUnidade: geral.unidade, garantiaMeses: geral.unidade === 'MESES' ? geral.valor : null })) }));
+  };
+
   const adicionarProduto = (p: Produto) => {
+    const prazo = sugestaoDoProduto(p, geralAlterado ? geral.valor : padraoMeses);
     setForm((f) => {
       const existente = f.itens.findIndex((i) => i.produtoId === p.id);
       if (existente >= 0) {
         const itens = f.itens.map((i, idx) => (idx === existente ? { ...i, quantidade: i.quantidade + 1 } : i));
         return { ...f, itens };
       }
-      const novo: VendaItem = { produtoId: p.id, codigo: p.codigo ?? null, descricao: p.nome, unidade: p.unidade, quantidade: 1, valorUnitario: p.preco, desconto: 0, comissaoPct: comissaoPadrao, custoUnitario: p.precoCusto ?? 0, custoInformado: false, imagemUrl: p.imagemUrl ?? null, prontaEntrega: Boolean(p.prontaEntrega) };
+      const novo: VendaItem = { produtoId: p.id, codigo: p.codigo ?? null, descricao: p.nome, unidade: p.unidade, quantidade: 1, valorUnitario: p.preco, desconto: 0, comissaoPct: comissaoPadrao, custoUnitario: p.precoCusto ?? 0, custoInformado: false, imagemUrl: p.imagemUrl ?? null, prontaEntrega: Boolean(p.prontaEntrega), garantiaValor: prazo.valor, garantiaUnidade: prazo.unidade, garantiaMeses: prazo.unidade === 'MESES' ? prazo.valor : null };
       return { ...f, itens: [...f.itens, novo] };
     });
     setProdutoSel(null);
   };
-  const adicionarLinhaLivre = () => setForm((f) => ({ ...f, itens: [...f.itens, { produtoId: null, descricao: '', quantidade: 1, valorUnitario: 0, desconto: 0, comissaoPct: comissaoPadrao, custoUnitario: 0, custoInformado: false }] }));
+  const adicionarLinhaLivre = () => setForm((f) => ({ ...f, itens: [...f.itens, { produtoId: null, descricao: '', quantidade: 1, valorUnitario: 0, desconto: 0, comissaoPct: comissaoPadrao, custoUnitario: 0, custoInformado: false, garantiaValor: geral.valor, garantiaUnidade: geral.unidade, garantiaMeses: geral.unidade === 'MESES' ? geral.valor : null }] }));
   const atualizarItem = (i: number, patch: Partial<VendaItem>) => setForm((f) => ({ ...f, itens: f.itens.map((it, j) => (j === i ? { ...it, ...patch } : it)) }));
   // linha livre → produto do cadastro (mantém quantidade e preço digitados)
   const [vincular, setVincular] = useState<number | null>(null);
@@ -228,7 +267,19 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
   const submeter = () => {
     if (!validar()) return;
     // custo só vai como "informado" quando o vendedor digitou; senão o servidor usa o do cadastro
-    salvar.mutate({ ...form, itens: form.itens.map((i, idx) => ({ ...i, custoUnitario: i.custoInformado ? i.custoUnitario ?? 0 : null, ordem: idx })) as VendaItem[] });
+    const enviaPrazoGeral = !editando || geralAlterado || !!venda?.garantiaValor;
+    const corpo: VendaPayload = {
+      ...form,
+      garantiaValor: enviaPrazoGeral ? geral.valor : null,
+      garantiaUnidade: enviaPrazoGeral ? geral.unidade : null,
+      itens: form.itens.map((i, idx) => ({ ...i, custoUnitario: i.custoInformado ? i.custoUnitario ?? 0 : null, ordem: idx })) as VendaItem[],
+    };
+    if (bloqueado) {
+      corpo.garantiaValor = venda?.garantiaValor ?? null;
+      corpo.garantiaUnidade = venda?.garantiaUnidade ?? null;
+      corpo.itens = corpo.itens.map((i, idx) => ({ ...i, garantiaValor: venda?.itens[idx]?.garantiaValor ?? null, garantiaUnidade: venda?.itens[idx]?.garantiaUnidade ?? null, garantiaMeses: venda?.itens[idx]?.garantiaMeses ?? null }));
+    }
+    salvar.mutate(corpo);
   };
 
   if (editando && isLoading) return <FormSkeleton />;
@@ -277,11 +328,12 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
               valor={form.contatoId}
               rotuloAtual={clienteNome}
               disabled={bloqueado}
-              buscar={(t) => buscarContatos(t, 'CLIENTE')}
+              buscar={(t) => buscarContatosComPapel(t)}
               onChange={(idSel, op) => {
                 set('contatoId', idSel);
                 setClienteNome(op?.rotulo ?? null);
                 setCliente((op?.dados as Contato) ?? null);
+                aoEscolherPapel(qc, op?.dados, 'CLIENTE');
               }}
               rodape={
                 <>
@@ -323,7 +375,7 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
         {/* Itens */}
         <Secao
           titulo="Itens"
-          descricao="Pressione Enter no produto para adicionar. Use linha livre para item sem cadastro."
+          descricao="Escolha a garantia de cada item. Máquina nova pode ficar em 12 meses e acessório em 3. Pressione Enter no produto para adicionar."
           acoes={
             !bloqueado && (
               <Button tamanho="sm" variante="fantasma" icone={<Plus className="h-4 w-4" />} onClick={adicionarLinhaLivre}>
@@ -332,6 +384,49 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
             )
           }
         >
+          <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-emerald-900">Prazo de garantia</span>
+              <span className="text-xs text-slate-500">Cada item pode ter outro prazo.</span>
+              {(usuario?.perfil === 'ADMIN' || usuario?.perfil === 'GERENTE') && (
+                <label className="flex items-center gap-1 text-xs text-slate-500">
+                  Padrão da loja
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={padraoMeses}
+                    aria-label="Padrão de garantia da loja em meses"
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (!Number.isInteger(n) || n < 1 || n > 120) return;
+                      api.put('/vendas/garantia-padrao', { meses: n }).then(() => qc.invalidateQueries({ queryKey: ['garantia-padrao'] })).catch((err) => toast.error(mensagemErro(err)));
+                    }}
+                    className="h-7 w-14 rounded border border-slate-300 px-1.5 text-sm"
+                  />
+                  meses
+                </label>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <SeletorPrazo
+                desabilitado={bloqueado}
+                valor={geral.valor}
+                unidade={geral.unidade}
+                onChange={(valor, unidade) => {
+                  setGeralAlterado(true);
+                  setGeral({ valor, unidade });
+                }}
+              />
+              <span className="text-xs text-slate-500">{linhaAte(form.data, geral)}</span>
+              {!bloqueado && (
+                <button type="button" className="text-xs font-medium text-emerald-700 underline" onClick={aplicarGeral}>
+                  Aplicar em todos os itens
+                </button>
+              )}
+            </div>
+            {bloqueado && <p className="mt-2 text-xs text-amber-800">Venda já lançada: o prazo se corrige na tela da venda, sem estornar estoque nem contas.</p>}
+          </div>
           {!bloqueado && (
             <SearchSelect
               placeholder="Buscar produto por nome, código ou GTIN… (Enter adiciona)"
@@ -390,6 +485,10 @@ export default function VendaForm({ tipo = 'PEDIDO' }: { tipo?: TipoVenda }) {
                                 title="Sai no certificado de garantia"
                               />
                             )}
+                            <span className="mt-1 flex flex-wrap items-center gap-2">
+                              <SeletorPrazo desabilitado={bloqueado} valor={prazoVisivel(it).valor} unidade={prazoVisivel(it).unidade} onChange={(valor, unidade) => definirPrazoItem(i, valor, unidade)} />
+                              <span className="text-[11px] text-slate-500">{linhaAte(form.data, prazoVisivel(it))}</span>
+                            </span>
                             {!it.produtoId && !bloqueado && (
                               <span className="text-[11px] text-amber-700">
                                 Sem cadastro: não baixa estoque nem vai na NF ·{' '}

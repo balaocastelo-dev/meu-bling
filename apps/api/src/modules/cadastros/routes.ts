@@ -289,6 +289,12 @@ export default async function cadastrosRoutes(app: FastifyInstance) {
   const catProdSchema = z.object({
     nome: z.string().trim().min(1),
     paiId: z.coerce.number().int().positive().nullable().optional(),
+    /** meses sugeridos na venda dos produtos desta categoria. Vazio = padrão da loja. */
+    garantiaMeses: z.preprocess((v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === '' || v === 0 || v === '0') return null;
+      return v;
+    }, z.number().int().min(1).max(120).nullable().optional()),
   });
   registrarCrud(app, {
     rota: 'categorias-produto',

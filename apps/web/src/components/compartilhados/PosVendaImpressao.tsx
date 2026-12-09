@@ -18,6 +18,8 @@ import { toast } from 'sonner';
 import { Award, FileText, Printer, Receipt, ShieldCheck } from 'lucide-react';
 import { abrirEmNovaAba, api, mensagemErro } from '@/lib/api';
 import { Button, Modal } from '@/components/ui';
+import { SeletorPrazo } from '@/components/compartilhados/GarantiaVenda';
+import type { Prazo } from '@/lib/garantia';
 
 interface Certificado {
   itemId: number;
@@ -26,6 +28,8 @@ interface Certificado {
   seminovo?: boolean;
   garantia: string;
   garantiaMeses: number | null;
+  garantiaValor?: number | null;
+  garantiaUnidade?: 'MESES' | 'DIAS' | null;
   garantiaEscolhida: boolean;
   quantidade?: number;
 }
@@ -37,7 +41,12 @@ interface Resumo {
 }
 
 const NOMES: Record<string, string> = { PC: 'PC', PC_GAMER: 'PC Gamer', NOTEBOOK: 'Notebook', IPHONE: 'iPhone', GAMES: 'Games' };
-const PRAZOS = [3, 6, 12] as const;
+
+function prazoInicial(c: Certificado): Prazo {
+  if ((c.garantiaUnidade === 'MESES' || c.garantiaUnidade === 'DIAS') && c.garantiaValor) return { valor: c.garantiaValor, unidade: c.garantiaUnidade };
+  if (c.garantiaMeses) return { valor: c.garantiaMeses, unidade: 'MESES' };
+  return { valor: 12, unidade: 'MESES' };
+}
 
 export function PosVendaImpressao({ vendaId, numero, aberto, onFechar }: { vendaId: number; numero: number; aberto: boolean; onFechar: () => void }) {
   const qc = useQueryClient();
@@ -50,15 +59,15 @@ export function PosVendaImpressao({ vendaId, numero, aberto, onFechar }: { venda
   const r = resumo.data;
   const qtdCert = r ? r.certificados.reduce((s, c) => s + Math.max(1, Math.min(Math.round(c.quantidade ?? 1), 10)), 0) : 0;
 
-  /** prazo escolhido por item (itemId → meses), começando no que o sistema calculou */
-  const [prazos, setPrazos] = useState<Record<number, number>>({});
+  /** prazo escolhido por item, começando no que já está gravado ou na regra da loja */
+  const [prazos, setPrazos] = useState<Record<number, Prazo>>({});
   useEffect(() => {
     if (!r?.certificados.length) return;
-    setPrazos(Object.fromEntries(r.certificados.map((c) => [c.itemId, PRAZOS.includes((c.garantiaMeses ?? 12) as 3 | 6 | 12) ? (c.garantiaMeses as number) : 12])));
+    setPrazos(Object.fromEntries(r.certificados.map((c) => [c.itemId, prazoInicial(c)])));
   }, [r]);
 
   const gravarPrazos = useMutation({
-    mutationFn: () => api.put(`/vendas/${vendaId}/documentos/garantia`, { itens: Object.entries(prazos).map(([itemId, meses]) => ({ itemId: Number(itemId), meses })) }),
+    mutationFn: () => api.put(`/vendas/${vendaId}/documentos/garantia`, { itens: Object.entries(prazos).map(([itemId, prazo]) => ({ itemId: Number(itemId), valor: prazo.valor, unidade: prazo.unidade })) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['documentos-resumo', vendaId] });
       qc.invalidateQueries({ queryKey: ['venda', String(vendaId)] });
@@ -119,23 +128,14 @@ export function PosVendaImpressao({ vendaId, numero, aberto, onFechar }: { venda
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                  <div className="inline-flex overflow-hidden rounded-lg border border-slate-300">
-                    {PRAZOS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setPrazos((p) => ({ ...p, [c.itemId]: m }))}
-                        className={
-                          'px-3 py-1.5 text-xs font-medium transition ' +
-                          (prazos[c.itemId] === m ? 'bg-emerald-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50') +
-                          (m !== PRAZOS[0] ? ' border-l border-slate-300' : '')
-                        }
-                      >
-                        {m} meses
-                      </button>
-                    ))}
-                  </div>
-                  {!c.garantiaEscolhida && prazos[c.itemId] === c.garantiaMeses && <span className="text-[11px] text-slate-400">padrão da loja</span>}
+                  {prazos[c.itemId] && (
+                    <SeletorPrazo
+                      valor={prazos[c.itemId].valor}
+                      unidade={prazos[c.itemId].unidade}
+                      onChange={(valor, unidade) => setPrazos((p) => ({ ...p, [c.itemId]: { valor, unidade } }))}
+                    />
+                  )}
+                  {!c.garantiaEscolhida && prazos[c.itemId]?.unidade === 'MESES' && prazos[c.itemId]?.valor === c.garantiaMeses && <span className="text-[11px] text-slate-400">padrão da loja</span>}
                 </div>
               </li>
             ))}

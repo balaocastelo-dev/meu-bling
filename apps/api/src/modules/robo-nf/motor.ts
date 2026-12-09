@@ -108,7 +108,7 @@ export async function conferirVenda(vendaId: number, opts: { preencher?: boolean
     include: {
       situacao: { select: { cancelamento: true } },
       nota: { select: { id: true, numero: true, situacao: true } },
-      itens: { orderBy: { ordem: 'asc' }, select: { produtoId: true, descricao: true, produto: { select: { tipo: true } } } },
+      itens: { orderBy: { ordem: 'asc' }, select: { id: true, produtoId: true, descricao: true, produto: { select: { tipo: true } } } },
       roboNf: true,
     },
   });
@@ -140,7 +140,7 @@ export async function conferirVenda(vendaId: number, opts: { preencher?: boolean
     const checagem = await verificarNfe(prisma, {
       modelo: 55,
       contatoId: venda.contatoId,
-      itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao })),
+      itens: venda.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, itemId: i.id })),
       origem: { tipo: 'VENDA', id: venda.id, numero: venda.numero, notaExistente: venda.nota },
     });
     // nota já gerada mas não autorizada (rejeitada/pendente): pode ser reenviada pelo botão Emitir
@@ -148,6 +148,7 @@ export async function conferirVenda(vendaId: number, opts: { preencher?: boolean
     erros = pendencias.filter((p) => p.nivel === 'erro').length;
     avisos = pendencias.length - erros;
     status = erros === 0 ? 'PRONTA' : 'PENDENTE';
+    if (checagem.vinculados?.length) feitoAgora.push(...checagem.vinculados);
   }
 
   const preenchido = [...feitoAgora, ...parse<string[]>(venda.roboNf?.preenchido, [])].slice(0, MAX_PREENCHIDO);
