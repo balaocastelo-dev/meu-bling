@@ -9,6 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, CheckCircle2, ExternalLink, Plus, RefreshCw, XCircle } from 'lucide-react';
 import { api, ApiError, BASE_PATH, mensagemErro } from '@/lib/api';
+import { chavePendenciaNfe, ncmDigitado } from '@/lib/cadastro-rapido-nfe';
 import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 
 export interface AcaoPendencia {
@@ -98,8 +99,11 @@ function FormularioCadastroRapido({
   onSalvar: (v: CadastroRapidoPayload) => void;
   salvando: boolean;
 }) {
+  const chaveLinha = `${pendencia.tipo}:${pendencia.itemId}`;
+  const [linha, setLinha] = useState(chaveLinha);
   const [aberto, setAberto] = useState(false);
   const [nome, setNome] = useState(pendencia.descricao);
+  const [nomeEditado, setNomeEditado] = useState(false);
   const [ncm, setNcm] = useState('');
   const [ncmEditado, setNcmEditado] = useState(false);
   const [unidade, setUnidade] = useState('UN');
@@ -108,15 +112,33 @@ function FormularioCadastroRapido({
   const [erroNcm, setErroNcm] = useState('');
   const [erroUnidade, setErroUnidade] = useState('');
 
+  // O checklist reordena (vínculo automático, "Verificar de novo"). Sem isto o
+  // useState fica com o produto da linha em que o formulário nasceu, enquanto o
+  // aviso já é de outra — e o salvar manda esse nome no itemId novo.
+  if (linha !== chaveLinha) {
+    setLinha(chaveLinha);
+    setNome(pendencia.descricao);
+    setNomeEditado(false);
+    setNcm('');
+    setNcmEditado(false);
+    setUnidade('UN');
+    setOrigem('0');
+    setErroNome('');
+    setErroNcm('');
+    setErroUnidade('');
+  } else if (!nomeEditado && nome !== pendencia.descricao) {
+    setNome(pendencia.descricao);
+  }
+
   const sugestao = useQuery({
-    queryKey: ['sugerir-ncm', pendencia.descricao],
+    queryKey: ['sugerir-ncm', pendencia.tipo, pendencia.itemId, pendencia.descricao],
     queryFn: () => api.get<{ ncm: string; origem: string; motivo: string } | null>('/robo-nf/sugerir-ncm', { nome: pendencia.descricao }),
     enabled: aberto,
     staleTime: 60_000,
   });
 
   useEffect(() => {
-    if (sugestao.data?.ncm && !ncmEditado) setNcm(sugestao.data.ncm);
+    if (sugestao.data?.ncm && !ncmEditado) setNcm(ncmDigitado(sugestao.data.ncm));
   }, [sugestao.data, ncmEditado]);
 
   if (!aberto) {
@@ -127,10 +149,14 @@ function FormularioCadastroRapido({
     );
   }
 
-  const soDigitos = (v: string) => v.replace(/\D/g, '').slice(0, 8);
+  const aplicarNcm = (bruto: string) => {
+    setNcm(ncmDigitado(bruto));
+    setNcmEditado(true);
+    setErroNcm('');
+  };
   const salvar = () => {
     const n = nome.trim();
-    const d = soDigitos(ncm);
+    const d = ncmDigitado(ncm);
     let ok = true;
     setErroNome(n.length < 2 ? 'Informe o nome do produto.' : '');
     if (n.length < 2) ok = false;
@@ -143,17 +169,28 @@ function FormularioCadastroRapido({
   };
 
   return (
-    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3" data-cadastro-item={pendencia.itemId} data-cadastro-descricao={pendencia.descricao}>
       <p className="text-xs font-medium text-slate-700">Cadastrar o produto sem sair desta tela — ele já entra vinculado a esta linha.</p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        <Input className="sm:col-span-2" label="Nome do produto" obrigatorio value={nome} erro={erroNome} onChange={(e) => { setNome(e.target.value); setErroNome(''); }} />
+        <Input
+          className="sm:col-span-2"
+          label="Nome do produto"
+          obrigatorio
+          name={`nome-${pendencia.itemId}`}
+          autoComplete="off"
+          value={nome}
+          erro={erroNome}
+          onChange={(e) => { setNome(e.target.value); setNomeEditado(true); setErroNome(''); }}
+        />
         <Input
           label="NCM (8 dígitos)"
           obrigatorio
+          name={`ncm-${pendencia.itemId}`}
+          autoComplete="off"
           value={ncm}
           erro={erroNcm}
           inputMode="numeric"
-          maxLength={8}
+          spellCheck={false}
           ajuda={
             sugestao.data
               ? `Sugestão do robô: ${sugestao.data.motivo} — confira antes de salvar.`
@@ -161,7 +198,16 @@ function FormularioCadastroRapido({
                 ? 'Sem sugestão para este nome — informe o NCM e confirme com o contador.'
                 : 'Buscando sugestão do robô…'
           }
-          onChange={(e) => { setNcm(soDigitos(e.target.value)); setNcmEditado(true); setErroNcm(''); }}
+          onPaste={(e) => {
+            const texto = e.clipboardData?.getData('text') ?? '';
+            if (!/\d/.test(texto)) return;
+            e.preventDefault();
+            const el = e.currentTarget;
+            const ini = el.selectionStart ?? ncm.length;
+            const fim = el.selectionEnd ?? ini;
+            aplicarNcm(`${ncm.slice(0, ini)}${texto}${ncm.slice(fim)}`);
+          }}
+          onChange={(e) => aplicarNcm(e.target.value)}
         />
         <Input label="Unidade" obrigatorio value={unidade} erro={erroUnidade} maxLength={6} onChange={(e) => { setUnidade(e.target.value.toUpperCase()); setErroUnidade(''); }} />
         <Select className="sm:col-span-2" label="Origem" value={origem} onChange={(e) => setOrigem(e.target.value)} opcoes={ORIGENS} />
@@ -202,7 +248,7 @@ export function ListaPendenciasNfe({
     <div className="space-y-3">
       {checagem.pendencias.map((p, i) => (
         <div
-          key={`${p.codigo}-${i}`}
+          key={chavePendenciaNfe(p, i)}
           className={
             p.nivel === 'erro'
               ? 'rounded-lg border border-red-200 bg-red-50 p-3'
@@ -245,7 +291,7 @@ export function ListaPendenciasNfe({
               )}
               {p.codigo === 'ITEM_SEM_PRODUTO' && p.cadastroRapido && onCadastrarRapido && (
                 <div className="mt-2">
-                  <FormularioCadastroRapido pendencia={p.cadastroRapido} onSalvar={onCadastrarRapido} salvando={cadastrando === p.cadastroRapido.itemId} />
+                  <FormularioCadastroRapido key={`${p.cadastroRapido.tipo}-${p.cadastroRapido.itemId}`} pendencia={p.cadastroRapido} onSalvar={onCadastrarRapido} salvando={cadastrando === p.cadastroRapido.itemId} />
                 </div>
               )}
             </div>
