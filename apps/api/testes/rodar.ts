@@ -52,6 +52,7 @@ async function main() {
   rodar('NF-e à vista sem cobrança, xPag em tPag 99 e DANFE A4 em 1 folha', NPX, ['tsx', 'testes/nfe-cobranca-pagamento.ts']);
   rodar('NF-e: vencimento das duplicatas pelas parcelas e rateio do desconto global', NPX, ['tsx', 'testes/nfe-dup-vencimento.ts']);
   rodar('NF-e: IE do destinatário sem dígitos (225) e linha livre vinculada ao produto', NPX, ['tsx', 'testes/nfe-ie-destinatario.ts']);
+  rodar('Cadastro rápido da NF: NCM colado (com ou sem pontos) e chave da linha livre', NPX, ['tsx', 'testes/ncm-campo.ts']);
   rodar('NF-e: lote validado no XSD oficial antes de enviar à SEFAZ', NPX, ['tsx', 'testes/nfe-xsd-previo.ts']);
   rodar('Prazo de garantia: data (meses, dias, virada e bissexto) e venda antiga', NPX, ['tsx', 'testes/garantia-prazo.ts']);
   if (!RAPIDO) {
@@ -130,6 +131,7 @@ async function main() {
     rodar('Open Finance por conta: token sem segredo, vínculo na conta existente, sincronizar e desconectar', NPX, ['tsx', 'testes/open-finance.ts', base]);
     rodar('API externa: varredura — toda rota aberta para chave está documentada', NPX, ['tsx', 'testes/api-cobertura.ts'], { env });
     if (!RAPIDO) rodar('Campo de custo escondido: digitar o custo depois de clicar no olho grava o valor certo', NPX, ['tsx', 'testes/campo-custo.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
+    if (!RAPIDO) rodar('Cadastro rápido da NF: nome da linha do aviso e NCM colado com 8 dígitos', NPX, ['tsx', 'testes/cadastro-rapido-nfe.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     if (!RAPIDO) rodar('Telas no navegador (todas as páginas × perfis + celular)', NPX, ['tsx', 'testes/telas.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     if (!RAPIDO) rodar('Layout em celular, tablet e computador (nada vaza da tela ou do card)', NPX, ['tsx', 'testes/layout.ts', base], { env: { TZ: 'America/Sao_Paulo' } });
     rodar('Robô da Saúde: corrige sozinho, sugere com 1 clique, ignora, só ADMIN', NPX, ['tsx', 'testes/robo-saude.ts', base], { env: { DATABASE_URL: env.DATABASE_URL, TZ: 'America/Sao_Paulo' } });
