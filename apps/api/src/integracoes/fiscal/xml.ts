@@ -168,6 +168,30 @@ export function descontosDosItens(itens: { valorTotal: number; desconto?: number
   return atuais.map((v, i) => (centavos(v) + extra[i]) / 100);
 }
 
+/**
+ * Rateia um valor da nota (frete, outras despesas) entre os itens, proporcional ao valor
+ * de cada item; os centavos que sobram vão no último item. A SEFAZ exige que o total do
+ * frete/outras da nota seja igual ao somatório dos itens (rejeições 535/536).
+ */
+export function rateioNosItens(itens: { valorTotal: number }[], valorNota: number): number[] {
+  const alvo = centavos(valorNota || 0);
+  if (alvo <= 0 || !itens.length) return itens.map(() => 0);
+  const bases = itens.map((i) => Math.max(0, centavos(i.valorTotal)));
+  const somaBase = bases.reduce((s, v) => s + v, 0);
+  const partes = bases.map(() => 0);
+  if (somaBase <= 0) {
+    partes[partes.length - 1] = alvo;
+  } else {
+    let usado = 0;
+    for (let i = 0; i < itens.length - 1; i++) {
+      partes[i] = Math.round((alvo * bases[i]) / somaBase);
+      usado += partes[i];
+    }
+    partes[partes.length - 1] = alvo - usado;
+  }
+  return partes.map((v) => v / 100);
+}
+
 export type ParcelaCobranca = { vencimento: string; valor: number };
 
 /** Parcelas da venda em ordem de vencimento. */
@@ -281,6 +305,8 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
   let vProd = 0, vDesc = 0, vTotTrib = 0, vICMS = 0, vBC = 0;
   const itensOrdenados = [...nota.itens].sort((a, b) => a.numeroItem - b.numeroItem);
   const descontosItens = descontosDosItens(itensOrdenados, nota.valorDesconto || 0);
+  const fretesItens = rateioNosItens(itensOrdenados, nota.valorFrete || 0);
+  const outrasItens = rateioNosItens(itensOrdenados, nota.valorOutras || 0);
   const det = itensOrdenados
     .map((it, idx) => {
       const n = idx + 1;
@@ -301,6 +327,8 @@ export function montarXmlNfe(emp: Empresa, nota: NotaCompleta, opts: { csc?: str
         `<uCom>${t(it.unidade || 'UN', 6)}</uCom><qCom>${d4(it.quantidade)}</qCom><vUnCom>${(Math.round(it.valorUnitario * 1e10) / 1e10).toFixed(10)}</vUnCom><vProd>${d2(it.valorTotal)}</vProd>` +
         `<cEANTrib>${ean}</cEANTrib><uTrib>${t(it.unidade || 'UN', 6)}</uTrib><qTrib>${d4(it.quantidade)}</qTrib><vUnTrib>${(Math.round(it.valorUnitario * 1e10) / 1e10).toFixed(10)}</vUnTrib>` +
         (descontoItem ? `<vDesc>${d2(descontoItem)}</vDesc>` : '') +
+        (fretesItens[idx] ? `<vFrete>${d2(fretesItens[idx])}</vFrete>` : '') +
+        (outrasItens[idx] ? `<vOutro>${d2(outrasItens[idx])}</vOutro>` : '') +
         `<indTot>1</indTot></prod>` +
         `<imposto>` +
         (it.valorTributosAprox ? `<vTotTrib>${d2(it.valorTributosAprox)}</vTotTrib>` : '') +
