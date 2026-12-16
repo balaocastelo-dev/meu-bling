@@ -44,7 +44,7 @@ async function promoverContatoDaConta(contatoId: number | null | undefined, pape
   if (c) await promoverPapel(prisma, c, papel);
 }
 
-const SIT_FILTRO = ['ABERTO', 'RECEBIDO', 'PAGO', 'PARCIAL', 'CANCELADO', 'ATRASADO', 'DEVOLVIDO', 'NAO_MAPEADA'] as const;
+const SIT_FILTRO = ['ABERTO', 'RECEBIDO', 'PAGO', 'PARCIAL', 'CANCELADO', 'ATRASADO', 'A_VENCER', 'VENCENDO_HOJE', 'DEVOLVIDO', 'NAO_MAPEADA'] as const;
 
 const listaSchema = paginacaoSchema.extend({
   situacao: z.enum(SIT_FILTRO).optional(),
@@ -116,6 +116,17 @@ function filtroBase(q: z.infer<typeof listaSchema>, modulo: 'receber' | 'pagar')
   if (q.situacao === 'ATRASADO') {
     whereSit.situacao = { in: ['ABERTO', 'PARCIAL'] };
     whereSit.vencimento = { ...(whereSit.vencimento || {}), lt: hoje };
+  } else if (q.situacao === 'A_VENCER' || q.situacao === 'VENCENDO_HOJE') {
+    // como no Bling (pedido da Júlia, 16/12/2026): "A vencer" = em aberto com vencimento de hoje em diante;
+    // "Vencendo hoje" = só as que vencem hoje
+    whereSit.situacao = { in: ['ABERTO', 'PARCIAL'] };
+    const v: { gte?: Date; lte?: Date } = { ...(whereSit.vencimento || {}) };
+    if (!v.gte || v.gte < hoje) v.gte = hoje;
+    if (q.situacao === 'VENCENDO_HOJE') {
+      const fimHoje = new Date(hoje.getTime() + 86_400_000 - 1);
+      if (!v.lte || v.lte > fimHoje) v.lte = fimHoje;
+    }
+    whereSit.vencimento = v;
   } else if (q.situacao === 'ABERTO') {
     // "Em aberto" na tela inclui quem já teve baixa parcial, para o título não sumir da lista
     whereSit.situacao = { in: ['ABERTO', 'PARCIAL'] };
@@ -123,6 +134,21 @@ function filtroBase(q: z.infer<typeof listaSchema>, modulo: 'receber' | 'pagar')
     whereSit.situacao = q.situacao;
   }
   return { where, whereSit, hoje };
+}
+
+const SITUACOES_FORA_DO_TOTAL = ['CANCELADO', 'DEVOLVIDO', 'NAO_MAPEADA'];
+
+/**
+ * Quadro "Informações" do Bling: quantidade de contas e valor total do que está filtrado
+ * (canceladas/devolvidas não somam no valor), mais o saldo que ainda falta.
+ */
+export function informacoesDoFiltro<T extends { valor: number; situacao: string }>(contas: T[], saldo: (c: T) => number) {
+  const validas = contas.filter((c) => !SITUACOES_FORA_DO_TOTAL.includes(c.situacao));
+  return {
+    quantidade: contas.length,
+    valorTotal: arredondar(validas.reduce((s, c) => s + c.valor, 0)),
+    saldoTotal: arredondar(validas.filter((c) => c.situacao === 'ABERTO' || c.situacao === 'PARCIAL').reduce((s, c) => s + saldo(c), 0)),
+  };
 }
 
 export default async function financeiroRoutes(app: FastifyInstance) {
@@ -147,7 +173,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       where.vendedorId = req.user.vendedorId;
       whereSit.vendedorId = req.user.vendedorId;
     }
-    const [total, itens, abertas, recebidas] = await Promise.all([
+    const [total, itens, abertas, recebidas, filtradas] = await Promise.all([
       prisma.contaReceber.count({ where: whereSit }),
       prisma.contaReceber.findMany({
         where: whereSit,
@@ -157,6 +183,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       }),
       prisma.contaReceber.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { valor: true, valorRecebido: true, juros: true, desconto: true, vencimento: true } }),
       prisma.contaReceber.aggregate({ where: { ...where, situacao: { in: ['RECEBIDO', 'PARCIAL'] } }, _sum: { valorRecebido: true } }),
+      prisma.contaReceber.findMany({ where: whereSit, select: { valor: true, valorRecebido: true, juros: true, desconto: true, situacao: true } }),
     ]);
     const origem = await mapaOrigens(itens);
     const rest = saldoContaReceber;
@@ -170,6 +197,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
         aberto: arredondar(abertas.reduce((s, c) => s + rest(c), 0)),
         recebido: arredondar(recebidas._sum.valorRecebido || 0),
         atrasado: arredondar(abertas.filter((c) => c.vencimento < hoje).reduce((s, c) => s + rest(c), 0)),
+        ...informacoesDoFiltro(filtradas, rest),
       },
     };
   });
@@ -293,7 +321,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       const ini = pagina.skip ?? 0;
       return todos.slice(ini, pagina.take !== undefined ? ini + pagina.take : undefined).map((c) => c.id);
     };
-    const [total, itens, abertas, pagas] = await Promise.all([
+    const [total, itens, abertas, pagas, filtradas] = await Promise.all([
       prisma.contaPagar.count({ where: whereSit }),
       idsPagina().then(async (ids) => {
         const linhas = await prisma.contaPagar.findMany({ where: { id: { in: ids } }, include });
@@ -302,6 +330,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       }),
       prisma.contaPagar.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { valor: true, valorPago: true, juros: true, desconto: true, vencimento: true } }),
       prisma.contaPagar.aggregate({ where: { ...where, situacao: { in: ['PAGO', 'PARCIAL'] } }, _sum: { valorPago: true } }),
+      prisma.contaPagar.findMany({ where: whereSit, select: { valor: true, valorPago: true, juros: true, desconto: true, situacao: true } }),
     ]);
     const origem = await mapaOrigens(itens);
     const rest = saldoContaPagar;
@@ -316,6 +345,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
         aberto: arredondar(abertas.reduce((s, c) => s + rest(c), 0)),
         pago: arredondar(pagas._sum.valorPago || 0),
         atrasado: arredondar(abertas.filter((c) => c.vencimento < hoje).reduce((s, c) => s + rest(c), 0)),
+        ...informacoesDoFiltro(filtradas, rest),
       },
     };
   });

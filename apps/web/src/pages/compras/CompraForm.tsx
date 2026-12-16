@@ -7,7 +7,7 @@ import { api, mensagemErro } from '@/lib/api';
 import { useCategoriasFinanceiras, useDepositos, useSituacoes, opcoesDe } from '@/hooks/useListas';
 import { buscarContatosComPapel, buscarProdutos } from '@/lib/buscas';
 import { aoEscolherPapel } from '@/lib/papel-contato';
-import { Button, DateInput, FormSkeleton, Input, MoneyInput, PageHeader, SearchSelect, Secao, Select, Textarea } from '@/components/ui';
+import { Button, Checkbox, DateInput, FormSkeleton, Input, MoneyInput, PageHeader, SearchSelect, Secao, Select, Textarea } from '@/components/ui';
 import { ParcelasEditor, parcelasValidas } from '@/components/compartilhados/ParcelasEditor';
 import { ContatoRapidoDrawer } from '@/components/compartilhados/ContatoRapidoDrawer';
 import { arred, dataIso, hoje, moeda } from '@/lib/format';
@@ -74,6 +74,8 @@ export default function CompraForm() {
   const [fornecedorNome, setFornecedorNome] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [erros, setErros] = useState<Record<string, string>>({});
+  // pedido da Júlia (16/12/2026): o pedido de compra salvo já cai no contas a pagar, como no Bling
+  const [lancarContas, setLancarContas] = useState(true);
 
   const { data: compra, isLoading } = useQuery({ queryKey: ['compra', id], queryFn: () => api.get<Compra>(`/compras/${id}`), enabled: editando });
 
@@ -108,8 +110,19 @@ export default function CompraForm() {
 
   const salvar = useMutation({
     mutationFn: (p: CompraPayload) => (editando ? api.put<Compra>(`/compras/${id}`, p) : api.post<Compra>('/compras', p)),
-    onSuccess: (c) => {
-      toast.success(editando ? 'Compra atualizada.' : `Compra nº ${c.numero} criada.`);
+    onSuccess: async (c) => {
+      let msg = editando ? 'Compra atualizada.' : `Compra nº ${c.numero} criada.`;
+      if (lancarContas && !c.contasLancadas) {
+        try {
+          const r = await api.post<{ compra: Compra }>(`/compras/${c.id}/acoes`, { acoes: ['lancarContas'] });
+          if (r.compra?.contasLancadas) msg += ' Parcelas lançadas no contas a pagar.';
+          else toast.warning('As parcelas não foram para o contas a pagar (compra de consignação: o pagamento sai pela consignação).');
+          qc.invalidateQueries({ queryKey: ['/contas-pagar'] });
+        } catch (e) {
+          toast.error(`Compra salva, mas as contas não foram lançadas: ${mensagemErro(e)}`);
+        }
+      }
+      toast.success(msg);
       qc.invalidateQueries({ queryKey: ['compras'] });
       qc.invalidateQueries({ queryKey: ['compra', String(c.id)] });
       nav(`/compras/${c.id}`);
@@ -242,9 +255,19 @@ export default function CompraForm() {
           </Secao>
         </div>
 
-        <Secao titulo="Pagamento / parcelas" descricao="Ao lançar contas, cada parcela vira uma conta a pagar.">
+        <Secao titulo="Pagamento / parcelas" descricao="Cada parcela vira uma conta a pagar, com o vencimento e a forma escolhidos.">
           {erros.parcelas && <p className="mb-2 text-xs text-red-600">{erros.parcelas}</p>}
           <ParcelasEditor parcelas={form.parcelas} onChange={(p) => set('parcelas', p)} total={totais.total} disabled={bloqueado} />
+          {!bloqueado && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-sm">
+              <Checkbox checked={lancarContas} onChange={() => setLancarContas((v) => !v)} />
+              <span>
+                <span className="font-medium text-slate-800">Lançar no contas a pagar ao salvar</span>
+                <span className="block text-xs text-slate-500">As parcelas aparecem em Financeiro → Contas a pagar. Para mudar valor ou vencimento depois, use "Estornar contas" na compra.</span>
+              </span>
+            </label>
+          )}
+          {compra?.contasLancadas && <p className="mt-3 text-xs text-emerald-700">As parcelas desta compra já estão no contas a pagar.</p>}
         </Secao>
       </div>
 

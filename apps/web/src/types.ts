@@ -946,7 +946,7 @@ export interface ContaPagar extends ContaBase {
 }
 
 export interface ContasResposta<T> extends Paginado<T> {
-  totais: { aberto: number; recebido?: number; pago?: number; atrasado: number };
+  totais: { aberto: number; recebido?: number; pago?: number; atrasado: number; quantidade?: number; valorTotal?: number; saldoTotal?: number };
 }
 
 export interface ResumoFinanceiro {

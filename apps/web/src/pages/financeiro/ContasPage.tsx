@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import clsx from 'clsx';
-import { CheckCheck, CircleDollarSign, Clock, ExternalLink, History, Pencil, Plus, TriangleAlert, Undo2, Wallet } from 'lucide-react';
+import { CheckCheck, CircleDollarSign, Clock, ExternalLink, History, Pencil, Plus, Printer, TriangleAlert, Undo2, Wallet } from 'lucide-react';
+import { relatorioDaSelecao } from '@/components/compartilhados/relatorioSelecao';
 import { api, mensagemErro } from '@/lib/api';
 import { usePaginacao } from '@/hooks/usePaginacao';
 import { useCategoriasFinanceiras, useContasFinanceiras, useFormasPagamento, useVendedores, opcoesDe } from '@/hooks/useListas';
 import { buscarContatosComPapel } from '@/lib/buscas';
 import { aoEscolherPapel } from '@/lib/papel-contato';
-import { Badge, BarraFiltros, BuscaFiltro, Button, Card, Checkbox, DateInput, EmptyState, Input, Modal, MoneyInput, PageHeader, Pagination, PeriodoFiltro, SearchSelect, Select, SelectFiltro, StatCard, Table, Textarea, tomPorStatus, type Coluna } from '@/components/ui';
+import { Badge, BarraFiltros, BuscaFiltro, Button, Card, Checkbox, DateInput, EmptyState, Input, MenuAcoes, Modal, MoneyInput, PageHeader, Pagination, PeriodoFiltro, SearchSelect, Select, SelectFiltro, Table, Textarea, tomPorStatus, type Coluna } from '@/components/ui';
 import { TextoValores } from '@/components/compartilhados/TextoValores';
 import { arred, data, dataIso, diasAtraso, hoje, moeda, rotulo } from '@/lib/format';
 import type { ContaPagar, ContaReceber, ContasResposta } from '@/types';
@@ -67,6 +68,42 @@ function avisoOrigem(c: Conta): { texto: string; para: string; rotuloLink: strin
 
 function ehContaPagar(c: Conta): c is ContaPagar {
   return 'valorPago' in c;
+}
+
+/**
+ * Nº do documento como o Bling mostra: "004607/01" (nº do pedido com 6 dígitos / parcela).
+ * Conta importada do relatório do Bling traz o número em "Documento: ..." nas observações.
+ */
+export function numeroDocumento(c: Pick<Conta, 'observacoes' | 'origem' | 'parcela'>): string {
+  const doc = /Documento:\s*([^\s]+)/i.exec(c.observacoes ?? '');
+  if (doc) return doc[1];
+  const numero = c.origem?.numero;
+  if (!numero) return '';
+  const parc = /^(\d+)\s*\/\s*\d+$/.exec(c.parcela ?? '');
+  return `${String(numero).padStart(6, '0')}/${String(parc ? Number(parc[1]) : 1).padStart(2, '0')}`;
+}
+
+/** Situação com as palavras do Bling: Em aberto, Vencendo hoje, Atrasada, Paga parcialmente, Parcialmente atrasada, Paga. */
+export function situacaoBling(c: Pick<Conta, 'situacao' | 'vencimento'>, ehReceber: boolean, hojeIso: string = hoje()): { texto: string; tom: ReturnType<typeof tomPorStatus> } {
+  const venc = dataIso(c.vencimento);
+  switch (c.situacao) {
+    case 'PAGO':
+    case 'RECEBIDO':
+      return { texto: ehReceber ? 'Recebida' : 'Paga', tom: tomPorStatus('PAGO') };
+    case 'CANCELADO':
+      return { texto: 'Cancelada', tom: tomPorStatus('CANCELADO') };
+    case 'DEVOLVIDO':
+      return { texto: 'Devolvida', tom: 'cinza' as ReturnType<typeof tomPorStatus> };
+    case 'ABERTO':
+    case 'PARCIAL': {
+      const parcial = c.situacao === 'PARCIAL';
+      if (venc && venc < hojeIso) return { texto: parcial ? 'Parcialmente atrasada' : 'Atrasada', tom: tomPorStatus('ATRASADO') };
+      if (venc === hojeIso) return { texto: 'Vencendo hoje', tom: tomPorStatus('PARCIAL') };
+      return { texto: parcial ? (ehReceber ? 'Recebida parcialmente' : 'Paga parcialmente') : 'Em aberto', tom: tomPorStatus(parcial ? 'PARCIAL' : 'ABERTO') };
+    }
+    default:
+      return { texto: rotulo(c.situacao), tom: tomPorStatus(c.situacao) };
+  }
 }
 
 /** Página genérica de contas a receber/pagar */
@@ -137,6 +174,27 @@ export function ContasPage({ tipo }: Props) {
         ) : null,
     },
     {
+      chave: 'contato',
+      titulo: ehReceber ? 'Cliente' : 'Fornecedor',
+      largura: '160px',
+      render: (c) => <span className="line-clamp-2 text-slate-800" title={c.contato?.nome ?? ''}>{c.contato?.nome ?? '—'}</span>,
+    },
+    {
+      chave: 'descricao',
+      titulo: 'Histórico',
+      render: (c) => {
+        const l = linkOrigem(c);
+        return (
+          <div className="min-w-0">
+            {l ? <Link to={l} className="block truncate font-medium text-slate-900 hover:text-brand-600" onClick={(e) => e.stopPropagation()}>{c.descricao}</Link> : <p className="truncate font-medium text-slate-900">{c.descricao}</p>}
+            {(c.categoria?.nome || c.parcela) && <p className="truncate text-xs text-slate-400">{[c.categoria?.nome, c.parcela && `parc. ${c.parcela}`].filter(Boolean).join(' · ')}</p>}
+          </div>
+        );
+      },
+    },
+    { chave: 'forma', titulo: 'Forma de pagamento', ocultarMobile: true, render: (c) => <span className="text-slate-500">{c.formaPagamento?.nome ?? '—'}</span> },
+    { chave: 'documento', titulo: 'Nº documento', largura: '110px', ocultarMobile: true, render: (c) => <span className="num text-slate-500">{numeroDocumento(c) || '—'}</span> },
+    {
       chave: 'vencimento',
       titulo: 'Vencimento',
       largura: '110px',
@@ -151,76 +209,101 @@ export function ContasPage({ tipo }: Props) {
       },
     },
     {
-      chave: 'descricao',
-      titulo: 'Descrição',
-      render: (c) => {
-        const l = linkOrigem(c);
-        return (
-          <div className="min-w-0">
-            {l ? <Link to={l} className="block truncate font-medium text-slate-900 hover:text-brand-600" onClick={(e) => e.stopPropagation()}>{c.descricao}</Link> : <p className="truncate font-medium text-slate-900">{c.descricao}</p>}
-            <p className="truncate text-xs text-slate-400">{[c.contato?.nome, c.categoria?.nome, c.parcela && `parc. ${c.parcela}`].filter(Boolean).join(' · ')}</p>
-          </div>
-        );
-      },
+      chave: 'valor',
+      titulo: 'Valor',
+      direita: true,
+      largura: '120px',
+      render: (c) => (
+        <div>
+          <span className="font-medium">{moeda(c.valor)}</span>
+          {c.saldoNaoInformado ? (
+            <p className="text-[10px] text-amber-700" title="O Bling não informou quanto ainda falta. Não mostramos um saldo inventado.">saldo a informar</p>
+          ) : c.situacao === 'PARCIAL' ? (
+            <p className="text-[10px] text-slate-500">falta {moeda(saldoDe(c))}</p>
+          ) : null}
+        </div>
+      ),
     },
-    { chave: 'forma', titulo: 'Forma', ocultarMobile: true, render: (c) => <span className="text-slate-500">{c.formaPagamento?.nome ?? '—'}</span> },
     {
       chave: 'situacao',
       titulo: 'Situação',
+      largura: '140px',
       render: (c) => {
-        const atr = c.atrasada ?? ((c.situacao === 'ABERTO' || c.situacao === 'PARCIAL') && diasAtraso(c.vencimento) > 0);
-        const s = atr ? 'ATRASADO' : c.situacao;
-        return <Badge tom={tomPorStatus(s)}>{rotulo(s)}</Badge>;
+        const s = situacaoBling(c, ehReceber);
+        return <Badge tom={s.tom}>{s.texto}</Badge>;
       },
-    },
-    { chave: 'valor', titulo: 'Valor', direita: true, largura: '110px', render: (c) => <span className="font-medium">{moeda(c.valor)}</span> },
-    { chave: 'pago', titulo: ehReceber ? 'Recebido' : 'Pago', direita: true, largura: '110px', ocultarMobile: true, render: (c) => <span className="text-slate-500">{moeda(valorPago(c))}</span> },
-    {
-      chave: 'saldo',
-      titulo: 'Saldo',
-      direita: true,
-      largura: '110px',
-      render: (c) =>
-        c.situacao === 'CANCELADO' ? (
-          <span className="text-slate-300">—</span>
-        ) : c.saldoNaoInformado ? (
-          <span className="text-amber-700" title="O Bling não informou quanto ainda falta. Não mostramos um saldo inventado.">a informar</span>
-        ) : (
-          <span className={clsx(saldoDe(c) > 0 ? 'text-slate-800' : 'text-emerald-700')}>{moeda(saldoDe(c))}</span>
-        ),
     },
     {
       chave: 'acoes',
       titulo: '',
-      largura: '260px',
-      render: (c) => (
-        <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          {!ehReceber && c.situacao !== 'CANCELADO' && (
-            <Button tamanho="xs" variante="secundario" icone={<Pencil className="h-3.5 w-3.5" />} title="Editar conta" onClick={() => abrirEdicao(c)}>Editar</Button>
-          )}
-          {c.saldoNaoInformado ? (
-            <Button tamanho="xs" variante="primario" title="Dizer quanto ainda falta pagar. O Bling não enviou o saldo." onClick={() => setInformar(c)}>Informar falta</Button>
-          ) : (c.situacao === 'ABERTO' || c.situacao === 'PARCIAL') && (
-            <>
+      largura: '130px',
+      render: (c) => {
+        const aberta = c.situacao === 'ABERTO' || c.situacao === 'PARCIAL';
+        const temBaixa = (c.situacao === 'RECEBIDO' || c.situacao === 'PAGO' || c.situacao === 'PARCIAL') && valorPago(c) > 0;
+        return (
+          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+            {c.saldoNaoInformado ? (
+              <Button tamanho="xs" variante="primario" title="Dizer quanto ainda falta pagar. O Bling não enviou o saldo." onClick={() => setInformar(c)}>Informar falta</Button>
+            ) : aberta ? (
               <Button tamanho="xs" variante="sucesso" title={c.situacao === 'PARCIAL' ? 'Pagar o restante ou mais uma parte' : 'Pagar total ou parcial'} onClick={() => setBaixa([c])}>{ehReceber ? 'Receber' : 'Pagar'}</Button>
-              <Button tamanho="xs" variante="fantasma" title="Cancelar conta" onClick={() => { if (confirm('Cancelar esta conta?')) cancelar.mutate(c.id); }}>✕</Button>
-            </>
-          )}
-          {(c.situacao === 'RECEBIDO' || c.situacao === 'PAGO' || c.situacao === 'PARCIAL') && valorPago(c) > 0 && (
-            <>
-              <Button tamanho="xs" variante="fantasma" icone={<History className="h-3.5 w-3.5" />} title={ehReceber ? 'Histórico de recebimentos' : 'Histórico de pagamentos'} onClick={() => setDetalhe(c.id)} />
-              {!c.saldoNaoInformado && (
-                <Button tamanho="xs" variante="fantasma" icone={<Undo2 className="h-3.5 w-3.5" />} title="Estornar todas as baixas" onClick={() => { if (confirm(c.situacao === 'PARCIAL' ? 'Estornar TODOS os pagamentos desta conta? (para estornar só um, abra o histórico)' : 'Estornar a baixa desta conta?')) estornar.mutate(c.id); }} />
-              )}
-            </>
-          )}
-        </div>
-      ),
+            ) : null}
+            <MenuAcoes
+              itens={[
+                { rotulo: 'Editar conta', icone: <Pencil className="h-3.5 w-3.5" />, onClick: () => abrirEdicao(c), oculto: ehReceber || c.situacao === 'CANCELADO' },
+                { rotulo: ehReceber ? 'Histórico de recebimentos' : 'Histórico de pagamentos', icone: <History className="h-3.5 w-3.5" />, onClick: () => setDetalhe(c.id) },
+                {
+                  rotulo: 'Estornar todas as baixas',
+                  icone: <Undo2 className="h-3.5 w-3.5" />,
+                  oculto: !temBaixa || !!c.saldoNaoInformado,
+                  onClick: () => { if (confirm(c.situacao === 'PARCIAL' ? 'Estornar TODOS os pagamentos desta conta? (para estornar só um, abra o histórico)' : 'Estornar a baixa desta conta?')) estornar.mutate(c.id); },
+                },
+                { rotulo: 'Cancelar conta', perigo: true, separar: true, oculto: !aberta || !!c.saldoNaoInformado, onClick: () => { if (confirm('Cancelar esta conta?')) cancelar.mutate(c.id); } },
+              ]}
+            />
+          </div>
+        );
+      },
     },
   ];
 
   const t = resp?.totais;
   const situacaoAtiva = pg.getFiltro('situacao');
+
+  const [imprimindo, setImprimindo] = useState(false);
+  /** Relatório no modelo do Bling ("Relatório de Contas a Pagar — Período ..."): o filtro atual, ou só as marcadas. */
+  const imprimir = async () => {
+    const janela = window.open('', '_blank');
+    if (!janela) return void toast.error('O navegador bloqueou a janela. Libere os pop-ups deste site para imprimir.');
+    janela.document.write('<p style="font-family:sans-serif;padding:16px">Gerando relatório…</p>');
+    setImprimindo(true);
+    try {
+      let contas: Conta[] = [];
+      if (sel.size) contas = (resp?.data ?? []).filter((c) => sel.has(c.id));
+      else {
+        for (let pagina = 1; pagina <= 40; pagina++) {
+          const r = await api.get<ContasResposta<Conta>>(base, { ...pg.filtros, pagina, limite: 500 });
+          contas.push(...r.data);
+          if (pagina >= r.meta.totalPaginas) break;
+        }
+      }
+      const ini = pg.getFiltro('dataInicial');
+      const fim = pg.getFiltro('dataFinal');
+      const periodo = ini || fim ? `Período ${ini ? data(ini) : '…'} a ${fim ? data(fim) : '…'}` : 'Todo o período';
+      relatorioDaSelecao({
+        titulo: ehReceber ? 'Relatório de Contas a Receber' : 'Relatório de Contas a Pagar',
+        subtitulo: periodo + (sel.size ? ' · só as contas marcadas' : ''),
+        colunas: [ehReceber ? 'Cliente' : 'Fornecedor', 'Histórico', 'Nro. documento', 'Vencimento', 'Situação', 'Saldo'],
+        linhas: contas.map((c) => [c.contato?.nome ?? '', c.descricao, numeroDocumento(c), data(c.vencimento), situacaoBling(c, ehReceber).texto, c.saldoNaoInformado ? 'a informar' : moeda(c.situacao === 'CANCELADO' ? 0 : saldoDe(c))]),
+        totais: { 'Total =': moeda(contas.reduce((s, c) => s + (c.situacao === 'CANCELADO' || c.saldoNaoInformado ? 0 : saldoDe(c)), 0)) },
+        janela,
+      });
+    } catch (e) {
+      janela.close();
+      toast.error(mensagemErro(e));
+    } finally {
+      setImprimindo(false);
+    }
+  };
 
   return (
     <div>
@@ -234,18 +317,14 @@ export function ContasPage({ tipo }: Props) {
                 {ehReceber ? 'Receber' : 'Pagar'} {sel.size} selecionada{sel.size > 1 ? 's' : ''} · {moeda(totalSel)}
               </Button>
             )}
-            <Button variante="primario" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Nova conta</Button>
+            <Button variante="secundario" className="2xl:hidden" icone={<Printer className="h-4 w-4" />} carregando={imprimindo} onClick={imprimir} title={sel.size ? 'Imprime só as contas marcadas' : 'Imprime todas as contas do filtro atual'}>Imprimir relatório</Button>
+            <Button variante="primario" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Incluir conta</Button>
           </>
         }
       />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 min-[480px]:grid-cols-3">
-        <StatCard rotulo="Em aberto" valor={moeda(t?.aberto)} icone={<Clock className="h-4 w-4" />} tom="azul" carregando={isLoading && !t} onClick={() => pg.setFiltro('situacao', 'ABERTO')} className={clsx(situacaoAtiva === 'ABERTO' && 'ring-2 ring-brand-500/30')} />
-        <StatCard rotulo="Atrasadas" valor={moeda(t?.atrasado)} icone={<TriangleAlert className="h-4 w-4" />} tom={t && t.atrasado > 0 ? 'vermelho' : 'neutro'} carregando={isLoading && !t} onClick={() => pg.setFiltro('situacao', 'ATRASADO')} className={clsx(situacaoAtiva === 'ATRASADO' && 'ring-2 ring-brand-500/30')} />
-        <StatCard rotulo={ehReceber ? 'Recebidas (período)' : 'Pagas (período)'} valor={moeda(ehReceber ? t?.recebido : t?.pago)} icone={<CircleDollarSign className="h-4 w-4" />} tom="verde" carregando={isLoading && !t} onClick={() => pg.setFiltro('situacao', ehReceber ? 'RECEBIDO' : 'PAGO')} className={clsx((situacaoAtiva === 'RECEBIDO' || situacaoAtiva === 'PAGO') && 'ring-2 ring-brand-500/30')} />
-      </div>
-
-      <Card semPadding>
+      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_230px]">
+      <Card semPadding className="min-w-0">
         <BarraFiltros>
           <BuscaFiltro valor={pg.getFiltro('pesquisa')} onChange={(v) => pg.setFiltro('pesquisa', v)} placeholder="Descrição, contato, nº…" />
           <SelectFiltro
@@ -254,6 +333,8 @@ export function ContasPage({ tipo }: Props) {
             placeholder="Todas situações"
             opcoes={[
               { valor: 'ABERTO', rotulo: 'Em aberto' },
+              { valor: 'A_VENCER', rotulo: 'A vencer' },
+              { valor: 'VENCENDO_HOJE', rotulo: 'Vencendo hoje' },
               { valor: 'ATRASADO', rotulo: 'Atrasadas' },
               { valor: 'PARCIAL', rotulo: 'Parciais' },
               { valor: ehReceber ? 'RECEBIDO' : 'PAGO', rotulo: ehReceber ? 'Recebidas' : 'Pagas' },
@@ -265,6 +346,12 @@ export function ContasPage({ tipo }: Props) {
           <PeriodoFiltro inicial={pg.getFiltro('dataInicial')} final={pg.getFiltro('dataFinal')} onChange={(i, f) => pg.setFiltros({ dataInicial: i, dataFinal: f })} label="" />
           {ehReceber && <SelectFiltro valor={pg.getFiltro('vendedorId')} onChange={(v) => pg.setFiltro('vendedorId', v)} opcoes={opcoesDe(vendedores)} placeholder="Todos vendedores" />}
         </BarraFiltros>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs text-slate-500 2xl:hidden">
+          <span>Quantidade: <b className="num text-slate-800">{t?.quantidade ?? resp?.meta.total ?? '—'}</b></span>
+          <span>Valor total: <b className="num text-emerald-700">{moeda(t?.valorTotal)}</b></span>
+          <span>Saldo em aberto: <b className="num text-slate-800">{moeda(t?.saldoTotal)}</b></span>
+          <span>Atrasadas: <b className={clsx('num', (t?.atrasado ?? 0) > 0 ? 'text-red-600' : 'text-slate-800')}>{moeda(t?.atrasado)}</b></span>
+        </div>
         <Table
           colunas={colunas}
           dados={resp?.data}
@@ -294,7 +381,8 @@ export function ContasPage({ tipo }: Props) {
                   </div>
                   {(c.contato?.nome || c.categoria?.nome) && <p className="truncate text-xs text-slate-500">{[c.contato?.nome, c.categoria?.nome, c.parcela && `parc. ${c.parcela}`].filter(Boolean).join(' · ')}</p>}
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                    <Badge tom={tomPorStatus(st)}>{rotulo(st)}</Badge>
+                    <Badge tom={situacaoBling(c, ehReceber).tom}>{situacaoBling(c, ehReceber).texto}</Badge>
+                    {numeroDocumento(c) && <span className="whitespace-nowrap">doc. {numeroDocumento(c)}</span>}
                     <span className={clsx('whitespace-nowrap', atr && 'font-medium text-red-600')}>vence {data(c.vencimento)}{atr ? ` · ${diasAtraso(c.vencimento)} dias` : ''}</span>
                     {c.formaPagamento?.nome && <span className="whitespace-nowrap">{c.formaPagamento.nome}</span>}
                     {c.saldoNaoInformado && <span className="whitespace-nowrap text-amber-700">saldo a informar</span>}
@@ -307,6 +395,40 @@ export function ContasPage({ tipo }: Props) {
           vazio={<EmptyState icone={<Wallet className="h-5 w-5" />} titulo="Nenhuma conta encontrada" descricao="Ajuste os filtros ou lance uma nova conta." />} />
         {resp && <Pagination pagina={resp.meta.pagina} totalPaginas={resp.meta.totalPaginas} total={resp.meta.total} limite={resp.meta.limite} onPagina={pg.setPagina} onLimite={pg.setLimite} />}
       </Card>
+
+        <aside className="hidden space-y-3 2xl:block">
+          <Card className="space-y-2 p-3">
+            <Button variante="primario" className="w-full" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Incluir conta</Button>
+            <Button variante="secundario" className="w-full" icone={<CheckCheck className="h-4 w-4" />} disabled={sel.size === 0} onClick={() => setBaixa((resp?.data ?? []).filter((c) => sel.has(c.id)))}>
+              Baixar selecionados{sel.size ? ` (${sel.size})` : ''}
+            </Button>
+            <Button variante="secundario" className="w-full" icone={<Printer className="h-4 w-4" />} carregando={imprimindo} onClick={imprimir} title={sel.size ? 'Imprime só as contas marcadas' : 'Imprime todas as contas do filtro atual'}>
+              Imprimir relatório
+            </Button>
+          </Card>
+          <Card className="p-3 text-sm">
+            <p className="mb-2 font-semibold text-slate-800">Informações</p>
+            <p className="text-xs text-slate-500">Quantidade de contas {ehReceber ? 'a receber' : 'a pagar'}</p>
+            <p className="num text-lg font-semibold text-emerald-700">{t?.quantidade ?? resp?.meta.total ?? '—'}</p>
+            <p className="mt-2 text-xs text-slate-500">Valor total</p>
+            <p className="num text-lg font-semibold text-emerald-700">{moeda(t?.valorTotal)}</p>
+            <p className="mt-2 text-xs text-slate-500">Saldo em aberto</p>
+            <p className="num font-semibold text-slate-800">{moeda(t?.saldoTotal)}</p>
+            <div className="mt-3 space-y-1 border-t border-slate-100 pt-2">
+              {[
+                { valor: 'ABERTO', rotulo: 'Em aberto', total: t?.aberto, icone: <Clock className="h-3.5 w-3.5" /> },
+                { valor: 'ATRASADO', rotulo: 'Atrasadas', total: t?.atrasado, icone: <TriangleAlert className="h-3.5 w-3.5" /> },
+                { valor: ehReceber ? 'RECEBIDO' : 'PAGO', rotulo: ehReceber ? 'Recebidas' : 'Pagas', total: ehReceber ? t?.recebido : t?.pago, icone: <CircleDollarSign className="h-3.5 w-3.5" /> },
+              ].map((o) => (
+                <button key={o.valor} type="button" onClick={() => pg.setFiltro('situacao', situacaoAtiva === o.valor ? '' : o.valor)} className={clsx('flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-slate-50', situacaoAtiva === o.valor && 'bg-brand-50 font-semibold')}>
+                  <span className="flex items-center gap-1.5 text-slate-600">{o.icone}{o.rotulo}</span>
+                  <span className={clsx('num', o.valor === 'ATRASADO' && (o.total ?? 0) > 0 ? 'text-red-600' : 'text-slate-800')}>{moeda(o.total)}</span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </aside>
+      </div>
 
       <BaixaModal tipo={tipo} contas={baixa} onFechar={() => setBaixa(null)} onConcluido={() => { invalidar(); qc.invalidateQueries({ queryKey: [base, 'detalhe'] }); }} contasFin={contasFin ?? []} formas={formas ?? []} />
       <DetalheContaModal tipo={tipo} id={detalhe} onFechar={() => setDetalhe(null)} onPagar={(c) => { setDetalhe(null); setBaixa([c]); }} onEditar={!ehReceber ? (c) => { setDetalhe(null); abrirEdicao(c); } : undefined} onInformar={(c) => setInformar(c)} onAlterado={invalidar} />
