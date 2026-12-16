@@ -1,9 +1,13 @@
 /**
  * PDF do pedido de venda / orçamento (A4) — para anexar no e-mail e mandar como documento no WhatsApp.
- * Mesmo conteúdo da impressão HTML (imprimir.ts), gerado com pdfkit (sem navegador no servidor).
+ * Layout no modelo da proposta CEASA aprovado pelo Thiago (2026-12-14): foto da fachada,
+ * logo, caixas EMITENTE/CLIENTE, tabela com cabeçalho preto, total em faixa rosa,
+ * caixa de Condições com borda vermelha, assinaturas e rodapé. 1 folha quando couber.
+ * Gerado com pdfkit (sem navegador no servidor).
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import { env } from '../../lib/env.js';
 import { arredondar } from '../../lib/util.js';
@@ -12,6 +16,7 @@ import { logoParaPdf } from '../comum/logo.js';
 import { nomeArquivoDocumento } from '../comum/nome-arquivo.js';
 import type { carregarVenda } from './service.js';
 import { garantiaDoItemDaVenda } from '../documentos/classificar.js';
+import { FACHADA_JPEG_BASE64 } from './fachada.js';
 import { rotuloGarantia } from '../documentos/prazo.js';
 
 type Venda = Awaited<ReturnType<typeof carregarVenda>>;
@@ -19,6 +24,27 @@ type Venda = Awaited<ReturnType<typeof carregarVenda>>;
 const moeda = (v: number | null | undefined) => 'R$ ' + (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtd = (v: number) => (Number.isInteger(v) ? String(v) : v.toLocaleString('pt-BR', { maximumFractionDigits: 4 }));
 const data = (d?: Date | string | null) => (d ? new Date(d).toLocaleDateString('pt-BR') : '');
+
+// Identidade da loja no modelo aprovado (usada quando o cadastro da empresa não traz o campo)
+const WHATSAPP_LOJA = '(19) 98751-0267';
+const SITE_LOJA = 'www.balao.info';
+const RESPONSAVEL = 'Thiago Gabriel Morales Herrera';
+
+const VERMELHO = '#d71920';
+const PRETO = '#111111';
+const CINZA = '#555555';
+const CINZA_CLARO = '#6b7280';
+
+/** Asset visual do modelo (fachada/logo) em apps/api/assets — null se faltar (PDF sai sem a imagem). */
+function assetModelo(nome: string): string | null {
+  const aqui = path.dirname(fileURLToPath(import.meta.url));
+  const candidatos = [
+    path.join(aqui, '../../../assets', nome), // src/modules/vendas ou dist/modules/vendas -> apps/api/assets
+    path.join(process.cwd(), 'assets', nome), // rodando de apps/api
+    path.join(process.cwd(), 'apps/api/assets', nome), // rodando da raiz do repo
+  ];
+  return candidatos.find((p) => fs.existsSync(p)) || null;
+}
 
 function pdfParaBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -54,214 +80,309 @@ export async function pdfVenda(v: Venda): Promise<Buffer> {
   const emp = await dadosEmpresa();
   const c = v.contato;
   const orcamento = v.tipo === 'ORCAMENTO';
-  const titulo = orcamento ? 'ORÇAMENTO' : 'PEDIDO DE VENDA';
+  const titulo = orcamento ? 'Orçamento / Proposta' : 'Pedido de Venda';
   const descontoCalc = v.descontoTipo === 'PERCENTUAL' ? arredondar(v.totalProdutos * (v.descontoValor / 100)) : v.descontoValor;
+  const nomeLoja = /anchieta/i.test(emp.nome) ? emp.nome : `${emp.nome} Anchieta`;
+  const site = emp.site || SITE_LOJA;
+  const telefone = emp.telefone || '(19) 3255-1661';
 
-  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: nomeArquivoPdf(v).replace(/\.pdf$/i, ''), Author: emp.nome } });
+  const doc = new PDFDocument({
+    size: 'A4',
+    margin: 36,
+    bufferPages: true,
+    info: { Title: nomeArquivoPdf(v).replace(/\.pdf$/i, ''), Author: emp.nome },
+  });
   const x0 = 36;
   const W = 595.28 - 72;
-  let y = 36;
-  const cinza = '#555555';
-  const preto = '#111111';
-  const linha = (yy: number, cor = '#d1d5db', largura = 0.5) => doc.moveTo(x0, yy).lineTo(x0 + W, yy).lineWidth(largura).stroke(cor);
+  const fundo = 792; // última linha útil antes do rodapé
+  let y = 30;
 
-  // ---- Cabeçalho: logo + empresa à esquerda, documento à direita
-  let xTexto = x0;
-  // logo em PNG/JPEG (WEBP, SVG e GIF são convertidos — o PDFKit só lê PNG e JPEG)
-  const logo = await logoParaPdf(emp.logoPath);
+  const linha = (yy: number, cor = '#e5e7eb', largura = 0.6, x = x0, w = W) =>
+    doc.moveTo(x, yy).lineTo(x + w, yy).lineWidth(largura).stroke(cor);
+  const garantirEspaco = (h: number) => {
+    if (y + h > fundo) {
+      doc.addPage();
+      y = 36;
+      return true;
+    }
+    return false;
+  };
+
+  // ---- Foto da fachada (banner) + legenda
+  const fachada = assetModelo('fachada.jpg') || Buffer.from(FACHADA_JPEG_BASE64, 'base64');
+  if (fachada) {
+    try {
+      const hFoto = 60;
+      doc.save();
+      doc.roundedRect(x0, y, W, hFoto, 4).clip();
+      doc.image(fachada, x0, y, { width: W, height: hFoto });
+      doc.restore();
+      y += hFoto + 3;
+      doc.font('Helvetica').fontSize(6.5).fillColor(CINZA_CLARO)
+        .text('Fachada · Av. Anchieta, 789 — Cambuí, Campinas-SP', x0, y, { lineBreak: false });
+      y += 11;
+    } catch {
+      /* asset inválido: segue sem a foto */
+    }
+  }
+
+  // ---- Cabeçalho: logo + nome à esquerda; dados da empresa/documento à direita
+  const yCab = y;
+  let xNome = x0;
+  const logoModelo = assetModelo('logo-balao.png');
+  const logoEmpresa = logoModelo ? null : await logoParaPdf(emp.logoPath);
+  const logo = logoModelo || logoEmpresa;
   if (logo) {
     try {
-      doc.image(logo, x0, y, { fit: [110, 48] });
-      xTexto = x0 + 120;
+      doc.image(logo, x0, yCab + 2, { fit: [132, 40] });
+      xNome = x0 + 142;
     } catch {
       /* logo inválido: segue sem */
     }
   }
-  doc.font('Helvetica-Bold').fontSize(13).fillColor(preto).text(emp.nome, xTexto, y, { width: W * 0.6 - (xTexto - x0), lineBreak: false });
-  doc.font('Helvetica').fontSize(8).fillColor(cinza).text(
-    [[emp.razaoSocial, emp.cnpj ? 'CNPJ ' + emp.cnpj : '', emp.ie ? 'IE ' + emp.ie : ''].filter(Boolean).join(' — '), emp.endereco, [emp.telefone, emp.email, emp.site].filter(Boolean).join(' · ')].filter(Boolean).join('\n'),
-    xTexto,
-    y + 16,
-    { width: W * 0.6 - (xTexto - x0), lineGap: 1 },
-  );
-  const xDoc = x0 + W * 0.62;
-  const wDoc = W * 0.38;
-  doc.font('Helvetica').fontSize(8).fillColor(cinza).text(titulo, xDoc, y, { width: wDoc, align: 'right' });
-  doc.font('Helvetica-Bold').fontSize(20).fillColor(preto).text(`Nº ${v.numero}`, xDoc, y + 10, { width: wDoc, align: 'right' });
-  const infoDoc = [`Data: ${data(v.data)}`];
-  if (orcamento && v.validade) infoDoc.push(`Válido até: ${data(v.validade)}`);
-  if (!orcamento && v.dataPrevista) infoDoc.push(`Previsão: ${data(v.dataPrevista)}`);
-  doc.font('Helvetica').fontSize(8.5).fillColor(preto).text(infoDoc.join('   ·   '), xDoc, y + 36, { width: wDoc, align: 'right' });
-  // situação (pílula)
-  const sitTxt = v.situacao.nome;
-  doc.font('Helvetica-Bold').fontSize(8);
-  const wSit = doc.widthOfString(sitTxt) + 14;
-  doc.roundedRect(xDoc + wDoc - wSit, y + 50, wSit, 14, 7).fill(v.situacao.cor || '#64748b');
-  doc.fillColor('#ffffff').text(sitTxt, xDoc + wDoc - wSit, y + 53.5, { width: wSit, align: 'center', lineBreak: false });
-  if (v.nota) doc.font('Helvetica').fontSize(7.5).fillColor(cinza).text(`NF-e ${v.nota.numero}/${v.nota.serie} — ${v.nota.situacao}`, xDoc, y + 68, { width: wDoc, align: 'right' });
-  y += 84;
-  linha(y, preto, 1.2);
-  y += 10;
+  doc.font('Helvetica-Bold').fontSize(13.5).fillColor(PRETO).text(nomeLoja, xNome, yCab + 4, { width: 215, lineBreak: false });
+  doc.font('Helvetica').fontSize(7).fillColor(CINZA)
+    .text('COMÉRCIO E ASSISTÊNCIA TÉCNICA', xNome, yCab + 22, { characterSpacing: 0.8, lineBreak: false });
 
-  const secao = (t: string) => {
-    doc.font('Helvetica-Bold').fontSize(9).fillColor('#374151').text(t.toUpperCase(), x0, y, { characterSpacing: 0.4 });
+  const xDir = x0 + W - 205;
+  const linhasDir: Array<[string, boolean]> = [];
+  if (emp.cnpj) linhasDir.push([`CNPJ ${emp.cnpj}`, true]);
+  if (emp.endereco) {
+    // modelo: "Av. Anchieta, 789 — Cambuí" numa linha, "Campinas-SP · CEP ..." na outra
+    const partes = emp.endereco.split(' — ');
+    linhasDir.push([partes.slice(0, 2).join(' — '), false]);
+    if (partes.length > 2) linhasDir.push([partes.slice(2).join(' · '), false]);
+  }
+  linhasDir.push([`${telefone} · WhatsApp ${WHATSAPP_LOJA}`, false]);
+  linhasDir.push([site, false]);
+  let yDir = yCab;
+  for (const [txt, negrito] of linhasDir) {
+    doc.font(negrito ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.8).fillColor(negrito ? PRETO : CINZA)
+      .text(txt, xDir, yDir, { width: 205, align: 'right' });
+    yDir = doc.y + 0.5;
+  }
+  doc.font('Helvetica-Bold').fontSize(10.5).fillColor(PRETO)
+    .text(`Nº ${v.numero}`, xDir, yDir + 2, { width: 205, align: 'right', lineBreak: false });
+  yDir += 15;
+  doc.font('Helvetica').fontSize(8).fillColor(CINZA)
+    .text(`Data: ${data(v.data)}`, xDir, yDir, { width: 205, align: 'right', lineBreak: false });
+  yDir += 11;
+  if (orcamento && v.validade) {
+    doc.font('Helvetica-Bold').fontSize(8).fillColor(PRETO)
+      .text(`Validade: ${data(v.validade)}`, xDir, yDir, { width: 205, align: 'right', lineBreak: false });
+    yDir += 11;
+  } else if (!orcamento && v.dataPrevista) {
+    doc.font('Helvetica').fontSize(8).fillColor(CINZA)
+      .text(`Previsão: ${data(v.dataPrevista)}`, xDir, yDir, { width: 205, align: 'right', lineBreak: false });
+    yDir += 11;
+  }
+
+  // ---- Título com linha vermelha
+  y = Math.max(yCab + 48, yDir - 24);
+  doc.font('Helvetica-Bold').fontSize(19).fillColor(PRETO).text(titulo, x0, y, { lineBreak: false });
+  y += 26;
+  linha(y, VERMELHO, 1.6);
+  y += 7;
+  const subtitulo = [
+    `Situação: ${v.situacao.nome}`,
+    v.nota ? `NF-e ${v.nota.numero}/${v.nota.serie} — ${v.nota.situacao}` : '',
+    v.vendedor?.nome ? `Vendedor: ${v.vendedor.nome}` : '',
+    v.numeroPedidoLoja ? `Pedido loja ${v.numeroPedidoLoja}` : '',
+  ].filter(Boolean).join('  ·  ');
+  if (subtitulo) {
+    doc.font('Helvetica').fontSize(7.8).fillColor(CINZA_CLARO).text(subtitulo, x0, y, { width: W, lineBreak: false });
     y += 13;
-    linha(y - 2);
-    y += 4;
-  };
-  const campo = (rotulo: string, valor: string, x: number, w: number, yy: number) => {
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#374151').text(rotulo + ': ', x, yy, { continued: true, width: w });
-    doc.font('Helvetica').fillColor(preto).text(valor || '-', { width: w });
-  };
+  }
 
-  // ---- Cliente
-  secao('Cliente');
-  const col = W / 2;
-  campo('Nome', c.nome + (c.fantasia ? ` (${c.fantasia})` : ''), x0, col - 8, y);
-  campo(c.tipoPessoa === 'J' ? 'CNPJ' : 'CPF', (formatarDocumento(c.documento) || '-') + (c.ie ? ' · IE ' + c.ie : ''), x0 + col, col, y);
-  y += 13;
-  campo('Telefone', formatarTelefone(c.celular || c.telefone) || '-', x0, col - 8, y);
-  campo('E-mail', c.email || '-', x0 + col, col, y);
-  y += 13;
-  campo('Endereço', enderecoLinha(c) || '-', x0, W, y);
-  y += 13;
-  campo('Vendedor', v.vendedor?.nome || '-', x0, col - 8, y);
-  campo('Origem', v.origem + (v.numeroPedidoLoja ? ' · Pedido loja ' + v.numeroPedidoLoja : ''), x0 + col, col, y);
-  y += 20;
+  // ---- Caixas EMITENTE / CLIENTE
+  const caixa = (x: number, w: number, rotulo: string, linhas: Array<[string, boolean]>) => {
+    const h = 15 + linhas.length * 11 + 7;
+    doc.roundedRect(x, y, w, h, 4).fillAndStroke('#f8f8f8', '#dddddd');
+    doc.font('Helvetica').fontSize(7).fillColor(CINZA_CLARO)
+      .text(rotulo, x + 10, y + 7, { characterSpacing: 1.2, lineBreak: false });
+    let yy = y + 19;
+    for (const [txt, negrito] of linhas) {
+      doc.font(negrito ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.3).fillColor(PRETO);
+      let t = txt;
+      while (t.length > 4 && doc.widthOfString(t) > w - 20) t = t.slice(0, -2).trimEnd() + '…';
+      doc.text(t, x + 10, yy, { lineBreak: false });
+      yy += 11;
+    }
+    return h;
+  };
+  const wCaixa = (W - 10) / 2;
+  const linhasEmitente: Array<[string, boolean]> = [
+    [nomeLoja, true],
+    [[emp.cnpj ? `CNPJ ${emp.cnpj}` : '', 'Simples Nacional'].filter(Boolean).join(' · '), false],
+    [`Responsável: ${RESPONSAVEL}`, false],
+    [`Tel. ${telefone} · WhatsApp ${WHATSAPP_LOJA}`, false],
+  ];
+  const docCliente = formatarDocumento(c.documento);
+  const linhasCliente: Array<[string, boolean]> = [
+    [c.nome + (c.fantasia ? ` (${c.fantasia})` : ''), true],
+    [[docCliente ? `${c.tipoPessoa === 'J' ? 'CNPJ' : 'CPF'} ${docCliente}` : '', c.ie ? `IE ${c.ie}` : ''].filter(Boolean).join(' · ') || 'Sem documento cadastrado', false],
+    [enderecoLinha({ ...c, municipio: null, uf: null, cep: null }) || 'Endereço não cadastrado', false],
+    [[enderecoLinha({ municipio: c.municipio, uf: c.uf, cep: c.cep }), formatarTelefone(c.celular || c.telefone), c.email].filter(Boolean).join(' · ') || 'Sem contato cadastrado', false],
+  ];
+  const hCaixas = Math.max(caixa(x0, wCaixa, 'EMITENTE', linhasEmitente), caixa(x0 + wCaixa + 10, wCaixa, 'CLIENTE', linhasCliente));
+  y += hCaixas + 14;
 
   // ---- Itens
-  secao('Itens');
+  doc.font('Helvetica-Bold').fontSize(11.5).fillColor(PRETO).text('Itens', x0, y, { lineBreak: false });
+  y += 16;
+  linha(y, VERMELHO, 1);
+  y += 6;
+
   const cols = [
-    { t: '#', w: 18, al: 'right' as const },
-    { t: 'Código', w: 78, al: 'left' as const },
-    { t: 'Descrição', w: W - 18 - 78 - 62 - 70 - 60 - 72, al: 'left' as const },
-    { t: 'Qtd', w: 62, al: 'right' as const },
-    { t: 'Unitário', w: 70, al: 'right' as const },
-    { t: 'Desc.', w: 60, al: 'right' as const },
-    { t: 'Total', w: 72, al: 'right' as const },
+    { t: 'ITEM', w: 34, al: 'left' as const },
+    { t: 'DESCRIÇÃO', w: W - 34 - 44 - 80 - 90, al: 'left' as const },
+    { t: 'QTD', w: 44, al: 'right' as const },
+    { t: 'UNITÁRIO', w: 80, al: 'right' as const },
+    { t: 'TOTAL', w: 90, al: 'right' as const },
   ];
   const cabecalhoItens = () => {
-    doc.rect(x0, y, W, 15).fill('#f3f4f6');
+    doc.rect(x0, y, W, 17).fill('#1a1a1a');
     let x = x0;
-    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#374151');
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#ffffff');
     for (const cl of cols) {
-      doc.text(cl.t.toUpperCase(), x + 3, y + 4, { width: cl.w - 6, align: cl.al, lineBreak: false });
+      doc.text(cl.t, x + 6, y + 5, { width: cl.w - 12, align: cl.al, lineBreak: false });
       x += cl.w;
     }
-    y += 15;
+    y += 17;
   };
   cabecalhoItens();
-  doc.font('Helvetica').fontSize(8.5).fillColor(preto);
+
   v.itens.forEach((i, idx) => {
-    const descW = cols[2].w - 6;
+    const descW = cols[1].w - 12;
     const codigo = i.codigo || i.produto?.codigo || '';
     const garantia = linhaGarantia(v, i);
+    const detalhes = [
+      codigo ? `Código: ${codigo}` : '',
+      garantia || '',
+      i.desconto ? `Desconto no item: ${moeda(i.desconto)}` : '',
+    ].filter(Boolean).join(' · ');
+    doc.font('Helvetica-Bold').fontSize(8.6);
     const hDesc = doc.heightOfString(i.descricao, { width: descW });
-    // código longo (ex.: SITE-tob-6042, dos produtos do site) quebra dentro da própria célula, em letra menor
-    doc.fontSize(7);
-    const hGar = garantia ? doc.heightOfString(garantia, { width: descW }) : 0;
-    const hCod = codigo ? doc.heightOfString(codigo, { width: cols[1].w - 6 }) : 0;
-    doc.fontSize(8.5);
-    const h = Math.max(14, hDesc + hGar + 5, hCod + 5);
-    if (y + h > 800) {
+    doc.font('Helvetica').fontSize(7.6);
+    const hDet = detalhes ? doc.heightOfString(detalhes, { width: descW }) : 0;
+    const h = Math.max(17, hDesc + hDet + 8);
+    if (y + h > fundo) {
       doc.addPage();
       y = 36;
       cabecalhoItens();
-      doc.font('Helvetica').fontSize(8.5).fillColor(preto);
     }
-    const valores = [String(idx + 1), codigo, i.descricao, `${qtd(i.quantidade)} ${i.unidade}`, moeda(i.valorUnitario), i.desconto ? moeda(i.desconto) : '-', moeda(i.total)];
     let x = x0;
-    cols.forEach((cl, k) => {
-      if (k === 1) doc.fontSize(7).fillColor(cinza);
-      doc.text(valores[k], x + 3, y + 3, { width: cl.w - 6, align: cl.al, lineBreak: k === 1 || k === 2 });
-      if (k === 2 && garantia) doc.fontSize(7).fillColor(cinza).text(garantia, x + 3, y + 3 + hDesc, { width: cl.w - 6 });
-      if (k === 1 || k === 2) doc.fontSize(8.5).fillColor(preto);
-      x += cl.w;
-    });
+    doc.font('Helvetica').fontSize(8.6).fillColor(PRETO)
+      .text(String(idx + 1).padStart(2, '0'), x + 6, y + 4, { width: cols[0].w - 12, lineBreak: false });
+    x += cols[0].w;
+    doc.font('Helvetica-Bold').fontSize(8.6).fillColor(PRETO).text(i.descricao, x + 6, y + 4, { width: descW });
+    if (detalhes) doc.font('Helvetica').fontSize(7.6).fillColor(CINZA).text(detalhes, x + 6, y + 4 + hDesc + 1, { width: descW });
+    x += cols[1].w;
+    doc.font('Helvetica').fontSize(8.6).fillColor(PRETO)
+      .text(qtd(i.quantidade), x + 6, y + 4, { width: cols[2].w - 12, align: 'right', lineBreak: false });
+    x += cols[2].w;
+    doc.text(moeda(i.valorUnitario), x + 6, y + 4, { width: cols[3].w - 12, align: 'right', lineBreak: false });
+    x += cols[3].w;
+    doc.text(moeda(i.total), x + 6, y + 4, { width: cols[4].w - 12, align: 'right', lineBreak: false });
     y += h;
-    linha(y, '#e5e7eb');
+    linha(y);
   });
 
-  // ---- Totais (à direita)
-  y += 6;
-  const xTot = x0 + W - 230;
-  const totLinha = (rot: string, val: string, destaque = false) => {
-    doc.font(destaque ? 'Helvetica-Bold' : 'Helvetica').fontSize(destaque ? 11 : 9).fillColor(destaque ? preto : cinza).text(rot, xTot, y, { width: 130, lineBreak: false });
-    doc.fillColor(preto).text(val, xTot + 130, y, { width: 100, align: 'right', lineBreak: false });
-    y += destaque ? 16 : 13;
-  };
-  totLinha('Total dos produtos', moeda(v.totalProdutos));
-  if (descontoCalc) totLinha(`Desconto${v.descontoTipo === 'PERCENTUAL' ? ` (${v.descontoValor}%)` : ''}`, '- ' + moeda(descontoCalc));
-  if (v.frete) totLinha('Frete', moeda(v.frete));
-  if (v.outrasDespesas) totLinha('Outras despesas', moeda(v.outrasDespesas));
-  doc.moveTo(xTot, y).lineTo(x0 + W, y).lineWidth(1.2).stroke(preto);
-  y += 4;
-  totLinha('TOTAL', moeda(v.total), true);
-  y += 6;
-
-  // ---- Pagamento
-  if (y > 700) {
-    doc.addPage();
-    y = 36;
+  // ---- Ajustes (desconto/frete/outras) + faixa do Total
+  const ajustes: Array<[string, string]> = [];
+  if (descontoCalc) ajustes.push([`Desconto${v.descontoTipo === 'PERCENTUAL' ? ` (${v.descontoValor}%)` : ''}`, '- ' + moeda(descontoCalc)]);
+  if (v.frete) ajustes.push(['Frete', moeda(v.frete)]);
+  if (v.outrasDespesas) ajustes.push(['Outras despesas', moeda(v.outrasDespesas)]);
+  garantirEspaco(ajustes.length * 12 + 34);
+  for (const [rot, val] of ajustes) {
+    y += 3;
+    doc.font('Helvetica').fontSize(8.5).fillColor(CINZA).text(rot, x0 + W - 240, y, { width: 140, align: 'right', lineBreak: false });
+    doc.fillColor(PRETO).text(val, x0 + W - 100, y, { width: 94, align: 'right', lineBreak: false });
+    y += 12;
   }
-  secao(orcamento ? 'Condições de pagamento' : 'Pagamento');
-  doc.font('Helvetica').fontSize(8.5).fillColor(preto);
-  for (const p of v.parcelas) {
-    const txt = `${p.numero}/${v.parcelas.length}   ${data(p.dataVencimento)}   ${p.formaPagamento?.nome || '-'}${p.contaReceber && !orcamento ? '   (' + p.contaReceber.situacao + ')' : ''}`;
-    doc.text(txt, x0, y, { width: W - 110, lineBreak: false });
-    doc.text(moeda(p.valor), x0 + W - 100, y, { width: 100, align: 'right', lineBreak: false });
-    y += 13;
-  }
-  y += 6;
+  y += 2;
+  doc.rect(x0, y, W, 26).fill('#fdecec');
+  doc.font('Helvetica-Bold').fontSize(12.5).fillColor(PRETO)
+    .text(`Total   ${moeda(v.total)}`, x0, y + 6, { width: W - 12, align: 'right', lineBreak: false });
+  y += 26 + 12;
 
-  // ---- Transporte
-  if (v.transportadora || v.fretePorConta !== 9 || v.quantidadeVolumes) {
-    secao('Transporte');
-    campo('Transportadora', v.transportadora?.nome || '-', x0, col - 8, y);
-    campo('Frete por conta', fretePorConta(v.fretePorConta), x0 + col, col, y);
-    y += 13;
-    campo('Volumes', v.quantidadeVolumes ? String(v.quantidadeVolumes) : '-', x0, col - 8, y);
-    campo('Peso bruto', v.pesoBruto ? v.pesoBruto + ' kg' : '-', x0 + col, col, y);
-    y += 20;
+  // ---- Condições
+  const condicoes: string[] = [];
+  if (orcamento && v.validade) {
+    const dias = Math.max(0, Math.round((new Date(v.validade).getTime() - new Date(v.data).getTime()) / 86400000));
+    condicoes.push(`Validade: ${dias ? `${dias} dia${dias > 1 ? 's' : ''}, ` : ''}até ${data(v.validade)}.`);
   }
-
-  // ---- Observações
-  if (v.observacoes) {
-    if (y > 720) {
-      doc.addPage();
-      y = 36;
+  if (v.parcelas.length) {
+    const formas = [...new Set(v.parcelas.map((p) => p.formaPagamento?.nome).filter(Boolean))].join(', ');
+    if (v.parcelas.length === 1) {
+      const p = v.parcelas[0];
+      condicoes.push(`Pagamento: ${moeda(p.valor)}${formas ? ` via ${formas}` : ''}, vencimento em ${data(p.dataVencimento)}.`);
+    } else {
+      condicoes.push(
+        `Pagamento: ${v.parcelas.length} parcelas${formas ? ` via ${formas}` : ''} — ` +
+          v.parcelas.map((p) => `${p.numero}/${v.parcelas.length} ${moeda(p.valor)} em ${data(p.dataVencimento)}`).join('; ') + '.',
+      );
     }
-    secao('Observações');
-    doc.font('Helvetica').fontSize(8.5).fillColor(preto).text(v.observacoes, x0, y, { width: W });
-    y = doc.y + 10;
   }
-
-  // ---- Rodapé: aprovação (orçamento) ou assinatura (pedido)
-  if (y > 700) {
-    doc.addPage();
-    y = 36;
-  }
-  y += 24;
-  if (orcamento) {
-    doc.font('Helvetica').fontSize(8.5).fillColor(cinza).text(
-      `Orçamento sem valor fiscal${v.validade ? `, válido até ${data(v.validade)}` : ''}. Preços sujeitos à disponibilidade de estoque. Para aprovar, responda este orçamento ou use o link enviado por e-mail/WhatsApp.`,
-      x0,
-      y,
-      { width: W },
+  if (v.transportadora || v.fretePorConta !== 9 || v.quantidadeVolumes) {
+    condicoes.push(
+      `Frete: ${fretePorConta(v.fretePorConta)}${v.transportadora ? ` — ${v.transportadora.nome}` : ''}` +
+        `${v.quantidadeVolumes ? ` · ${v.quantidadeVolumes} volume(s)` : ''}${v.pesoBruto ? ` · ${v.pesoBruto} kg` : ''}.`,
     );
-    y = doc.y + 30;
-    doc.moveTo(x0 + W / 2 + 20, y).lineTo(x0 + W, y).lineWidth(0.6).stroke(preto);
-    doc.fontSize(8).fillColor(cinza).text(`${c.nome} — De acordo (aprovação do orçamento)`, x0 + W / 2 + 20, y + 3, { width: W / 2 - 20, align: 'center' });
-  } else {
-    doc.moveTo(x0, y).lineTo(x0 + W / 2 - 20, y).lineWidth(0.6).stroke(preto);
-    doc.moveTo(x0 + W / 2 + 20, y).lineTo(x0 + W, y).lineWidth(0.6).stroke(preto);
-    doc.font('Helvetica').fontSize(8).fillColor(cinza);
-    doc.text(emp.nome, x0, y + 3, { width: W / 2 - 20, align: 'center' });
-    doc.text(`${c.nome}\nRecebi os produtos acima descritos`, x0 + W / 2 + 20, y + 3, { width: W / 2 - 20, align: 'center' });
   }
-  // rodapé fora da margem inferior (senão o pdfkit abre uma página nova em branco)
-  doc.page.margins.bottom = 0;
-  doc.font('Helvetica').fontSize(7).fillColor('#9ca3af').text(`Documento sem valor fiscal · emitido em ${new Date().toLocaleString('pt-BR')} · ${emp.nome}`, x0, 812, { width: W, align: 'center', lineBreak: false });
+  const garantias = [...new Set(v.itens.map((i) => linhaGarantia(v, i)).filter(Boolean) as string[])];
+  if (garantias.length === 1) condicoes.push(garantias[0] + '.');
+  if (v.observacoes) condicoes.push(v.observacoes.trim());
+  condicoes.push('Empresa optante pelo Simples Nacional. Preços finais, incluindo todos os impostos.');
+  condicoes.push(
+    orcamento
+      ? 'Orçamento sem valor fiscal. Preços sujeitos à disponibilidade de estoque. Para aprovar, responda este orçamento ou use o link enviado por e-mail/WhatsApp.'
+      : 'Documento sem valor fiscal.',
+  );
+
+  const wCond = W - 28;
+  doc.font('Helvetica').fontSize(8.3);
+  const hCond = 24 + condicoes.reduce((s, t) => s + doc.heightOfString(t, { width: wCond - 12, lineGap: 1 }) + 3, 0) + 6;
+  garantirEspaco(hCond + 70);
+  const yCond = y;
+  doc.rect(x0, yCond, W, hCond).fill('#f8f8f8');
+  doc.rect(x0, yCond, 2.5, hCond).fill(VERMELHO);
+  doc.font('Helvetica-Bold').fontSize(10.5).fillColor(PRETO).text('Condições', x0 + 14, yCond + 8, { lineBreak: false });
+  let yBullet = yCond + 24;
+  for (const t of condicoes) {
+    doc.font('Helvetica').fontSize(8.3).fillColor(PRETO).text('•', x0 + 14, yBullet, { lineBreak: false });
+    doc.text(t, x0 + 26, yBullet, { width: wCond - 12, lineGap: 1 });
+    yBullet = doc.y + 3;
+  }
+  y = yCond + hCond + 26;
+
+  // ---- Assinaturas
+  garantirEspaco(52);
+  const wAss = (W - 60) / 2;
+  linha(y, PRETO, 0.7, x0 + 10, wAss);
+  linha(y, PRETO, 0.7, x0 + W - 10 - wAss, wAss);
+  doc.font('Helvetica-Bold').fontSize(9.5).fillColor(PRETO)
+    .text(RESPONSAVEL, x0 + 10, y + 5, { width: wAss, align: 'center', lineBreak: false });
+  doc.font('Helvetica').fontSize(8).fillColor(CINZA)
+    .text(`Responsável · ${nomeLoja}`, x0 + 10, y + 18, { width: wAss, align: 'center', lineBreak: false });
+  doc.font('Helvetica-Bold').fontSize(9.5).fillColor(PRETO)
+    .text(orcamento ? 'Aceite do cliente' : c.nome, x0 + W - 10 - wAss, y + 5, { width: wAss, align: 'center', lineBreak: false, ellipsis: true });
+  doc.font('Helvetica').fontSize(8).fillColor(CINZA)
+    .text(orcamento ? 'Nome / cargo · data ___/___/______' : 'Recebi os produtos acima descritos', x0 + W - 10 - wAss, y + 18, { width: wAss, align: 'center', lineBreak: false });
+
+  // ---- Rodapé em todas as páginas
+  const totalPaginas = doc.bufferedPageRange().count;
+  for (let p = 0; p < totalPaginas; p++) {
+    doc.switchToPage(p);
+    doc.page.margins.bottom = 0;
+    linha(806, '#dddddd', 0.6);
+    doc.font('Helvetica').fontSize(7).fillColor(CINZA_CLARO)
+      .text(`${emp.endereco || 'Av. Anchieta, 789 — Cambuí, Campinas-SP'} · ${telefone} · ${site}`, x0, 812, { width: W - 150, lineBreak: false, ellipsis: true });
+    doc.text(
+      `${orcamento ? 'Orçamento' : 'Pedido'} ${v.numero} · ${totalPaginas === 1 ? '1 folha' : `página ${p + 1} de ${totalPaginas}`}`,
+      x0 + W - 150, 812, { width: 150, align: 'right', lineBreak: false },
+    );
+  }
 
   return pdfParaBuffer(doc);
 }
