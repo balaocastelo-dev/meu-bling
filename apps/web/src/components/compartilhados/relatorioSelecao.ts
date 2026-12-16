@@ -18,6 +18,8 @@ export interface RelatorioSelecao {
   totais?: Record<string, string>;
   /** linha abaixo do título (ex.: o período filtrado) */
   subtitulo?: string;
+  /** janela já aberta no clique (para não cair no bloqueio de pop-up quando os dados chegam depois) */
+  janela?: Window | null;
 }
 
 const esc = (v: string) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
@@ -80,8 +82,9 @@ export function relatorioDaSelecao(r: RelatorioSelecao) {
   <script>window.addEventListener('beforeprint',function(){document.title=${JSON.stringify(tituloJanela)};});window.onload = () => { window.focus(); window.print(); };<\/script>
 </body></html>`;
 
-  const janela = window.open('', '_blank');
+  const janela = r.janela ?? window.open('', '_blank');
   if (!janela) throw new Error('O navegador bloqueou a janela. Libere os pop-ups deste site para imprimir.');
+  janela.document.open();
   janela.document.write(html);
   janela.document.close();
 }
