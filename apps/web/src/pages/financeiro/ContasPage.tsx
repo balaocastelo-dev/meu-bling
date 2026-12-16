@@ -318,7 +318,7 @@ export function ContasPage({ tipo }: Props) {
               </Button>
             )}
             <Button variante="secundario" className="2xl:hidden" icone={<Printer className="h-4 w-4" />} carregando={imprimindo} onClick={imprimir} title={sel.size ? 'Imprime só as contas marcadas' : 'Imprime todas as contas do filtro atual'}>Imprimir relatório</Button>
-            <Button variante="primario" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Incluir conta</Button>
+            <Button variante="primario" className="2xl:hidden" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Incluir conta</Button>
           </>
         }
       />
