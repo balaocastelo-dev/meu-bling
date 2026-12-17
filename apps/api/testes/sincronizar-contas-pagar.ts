@@ -196,27 +196,6 @@ try {
   verifica(quebrada.chamadas.every((c) => c.params.situacao == null || c.params.situacao === '1'), 'não segue para a situação seguinte');
   verifica(!quebra.gravado && (await prisma.contaPagar.count()) === antes && (await prisma.movimentoFinanceiro.count()) === movimentosAntes, 'falha de página não grava e não cria movimento');
 
-  secao('Só baixas (Conferir com o Bling)');
-  const relcp = await prisma.contaPagar.create({
-    data: { blingId: 'RELCP:teste#1', contatoId: fornecedor.id, descricao: 'Do relatório do Bling', dataEmissao: dia('2026-01-02'), vencimento: dia('2026-01-20'), valor: 200, situacao: 'ABERTO', origemTipo: 'MANUAL' },
-  });
-  const contasAntesBaixa = await prisma.contaPagar.count();
-  const contatosAntesBaixa = await prisma.contato.count();
-  const pBaixa = await sincronizarContasPagar({ ...opcoesBase, leitor: cliente({ listas: fixture.listagem, detalhes: fixture.detalhes }), modo: 'previa', somenteBaixas: true });
-  verifica(pBaixa.somenteBaixas && !pBaixa.gravado && pBaixa.criados === 0 && pBaixa.atualizados === 0, 'prévia de baixas não cria nem atualiza', pBaixa);
-  verifica(pBaixa.baixas.some((b: any) => b.blingId === '102' && b.dataPagamento === '2026-02-02' && b.valorPagoBling === 50), 'a conta 102, paga no Bling, aparece para baixar', pBaixa.baixas);
-  verifica(!pBaixa.baixas.some((b: any) => b.blingId === '110'), 'conta com pagamento lançado aqui não é baixada sozinha', pBaixa.baixas);
-  verifica((await prisma.contaPagar.findUnique({ where: { blingId: '102' } }))?.situacao === 'ABERTO', 'a prévia de baixas não grava');
-  const aBaixa = await sincronizarContasPagar({ ...opcoesBase, leitor: cliente({ listas: fixture.listagem, detalhes: fixture.detalhes }), modo: 'aplicar', somenteBaixas: true });
-  const baixada102 = await prisma.contaPagar.findUnique({ where: { blingId: '102' } });
-  verifica(aBaixa.gravado && baixada102?.situacao === 'PAGO' && baixada102.valorPago === 50 && !!baixada102.dataPagamento && /Baixa conferida com o Bling/.test(baixada102.observacoes || ''), 'aplicar baixas grava situação, valor pago, data e nota', baixada102);
-  verifica((await prisma.contaPagar.count()) === contasAntesBaixa && (await prisma.contato.count()) === contatosAntesBaixa, 'só baixas não cria conta nem fornecedor');
-  verifica((await prisma.movimentoFinanceiro.count()) === movimentosAntes, 'só baixas não lança movimento no caixa');
-  verifica((await prisma.contaPagar.findUnique({ where: { blingId: '110' } }))?.valorPago === 40, 'pagamento feito aqui segue preservado');
-  verifica(pBaixa.baixasIgnoradas.some((b: any) => b.contaId === relcp.id && b.blingId === '101' && /data/.test(b.motivo)), 'conta do relatório (RELCP) casa por fornecedor, valor e vencimento; sem data de pagamento fica para conferir', pBaixa.baixasIgnoradas);
-  verifica((await prisma.contaPagar.findUnique({ where: { id: relcp.id } }))?.situacao === 'ABERTO', 'sem data do Bling, a conta do relatório continua em aberto');
-  await prisma.contaPagar.delete({ where: { id: relcp.id } });
-
   secao('Aplicar');
   const aplicado = await sincronizarContasPagar({ ...opcoesBase, leitor: cliente({ listas: fixture.listagem, detalhes: fixture.detalhes }), modo: 'aplicar' });
   verifica(aplicado.gravado && aplicado.criados === 8 && aplicado.vinculados === 1 && aplicado.preservados === 1, 'aplicar grava os mesmos números da prévia', aplicado);

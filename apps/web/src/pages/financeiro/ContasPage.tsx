@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import clsx from 'clsx';
-import { CheckCheck, RefreshCw, CircleDollarSign, Clock, ExternalLink, History, Pencil, Plus, Printer, TriangleAlert, Undo2, Wallet } from 'lucide-react';
+import { CheckCheck, CircleDollarSign, Clock, ExternalLink, History, Pencil, Plus, Printer, TriangleAlert, Undo2, Wallet } from 'lucide-react';
 import { relatorioDaSelecao } from '@/components/compartilhados/relatorioSelecao';
 import { api, mensagemErro } from '@/lib/api';
 import { usePaginacao } from '@/hooks/usePaginacao';
@@ -14,7 +14,6 @@ import { Badge, BarraFiltros, BuscaFiltro, Button, Card, Checkbox, DateInput, Em
 import { TextoValores } from '@/components/compartilhados/TextoValores';
 import { arred, data, dataIso, diasAtraso, hoje, moeda, rotulo } from '@/lib/format';
 import type { ContaPagar, ContaReceber, ContasResposta } from '@/types';
-import { ConferirBlingModal } from './ConferirBling';
 
 type Conta = ContaReceber | ContaPagar;
 
@@ -122,7 +121,6 @@ export function ContasPage({ tipo }: Props) {
   const [baixa, setBaixa] = useState<Conta[] | null>(null);
   const [detalhe, setDetalhe] = useState<number | null>(null);
   const [novo, setNovo] = useState(false);
-  const [conferirBling, setConferirBling] = useState(false);
   const [editar, setEditar] = useState<ContaPagar | null>(null);
   const abrirEdicao = (c: Conta) => {
     if (!ehReceber && c.situacao !== 'CANCELADO' && ehContaPagar(c)) setEditar(c);
@@ -319,9 +317,6 @@ export function ContasPage({ tipo }: Props) {
                 {ehReceber ? 'Receber' : 'Pagar'} {sel.size} selecionada{sel.size > 1 ? 's' : ''} · {moeda(totalSel)}
               </Button>
             )}
-            {!ehReceber && (
-              <Button variante="secundario" icone={<RefreshCw className="h-4 w-4" />} onClick={() => setConferirBling(true)} title="Compara as contas em aberto daqui com o Bling e dá baixa nas que já foram pagas lá">Conferir com o Bling</Button>
-            )}
             <Button variante="secundario" className="2xl:hidden" icone={<Printer className="h-4 w-4" />} carregando={imprimindo} onClick={imprimir} title={sel.size ? 'Imprime só as contas marcadas' : 'Imprime todas as contas do filtro atual'}>Imprimir relatório</Button>
             <Button variante="primario" className="2xl:hidden" icone={<Plus className="h-4 w-4" />} onClick={() => setNovo(true)}>Incluir conta</Button>
           </>
@@ -438,7 +433,6 @@ export function ContasPage({ tipo }: Props) {
       <BaixaModal tipo={tipo} contas={baixa} onFechar={() => setBaixa(null)} onConcluido={() => { invalidar(); qc.invalidateQueries({ queryKey: [base, 'detalhe'] }); }} contasFin={contasFin ?? []} formas={formas ?? []} />
       <DetalheContaModal tipo={tipo} id={detalhe} onFechar={() => setDetalhe(null)} onPagar={(c) => { setDetalhe(null); setBaixa([c]); }} onEditar={!ehReceber ? (c) => { setDetalhe(null); abrirEdicao(c); } : undefined} onInformar={(c) => setInformar(c)} onAlterado={invalidar} />
       {!ehReceber && <InformarRestanteModal conta={informar} onFechar={() => setInformar(null)} onConcluido={() => { invalidar(); qc.invalidateQueries({ queryKey: [base, 'detalhe'] }); }} />}
-      {!ehReceber && <ConferirBlingModal aberto={conferirBling} onFechar={() => setConferirBling(false)} onAplicado={invalidar} />}
       <NovaContaModal tipo={tipo} aberto={novo} onFechar={() => setNovo(false)} onConcluido={invalidar} categorias={categorias ?? []} formas={formas ?? []} contasFin={contasFin ?? []} />
       {editar && <EditarContaModal conta={editar} onFechar={() => setEditar(null)} onConcluido={invalidar} categorias={categorias ?? []} formas={formas ?? []} contasFin={contasFin ?? []} />}
     </div>

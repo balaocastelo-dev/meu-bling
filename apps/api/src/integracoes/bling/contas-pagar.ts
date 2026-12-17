@@ -33,26 +33,6 @@ export interface OpcoesSincronizarContasPagar {
   tentativasPagina?: number;
   esperaRetryMs?: number;
   onProgresso?: (p: ProgressoSync) => void;
-  /**
-   * Só confere as baixas: conta em aberto aqui que já está paga no Bling recebe a baixa
-   * (situação, valor pago e data do Bling). Não cria título, não cria cadastro e não mexe
-   * em valor, vencimento, fornecedor ou categoria.
-   */
-  somenteBaixas?: boolean;
-}
-
-export interface BaixaBling {
-  contaId: number;
-  blingId: string;
-  fornecedor: string | null;
-  descricao: string;
-  valor: number;
-  vencimento: string;
-  situacaoAntes: string;
-  situacaoBling: string;
-  valorPagoBling: number;
-  dataPagamento: string | null;
-  motivo?: string;
 }
 
 export interface ProgressoSync {
@@ -72,11 +52,6 @@ export interface LinhaSituacao {
 export interface RelatorioContasPagar {
   modo: ModoSincronia;
   gravado: boolean;
-  somenteBaixas: boolean;
-  /** Contas em aberto no meu-bling que estão pagas no Bling (baixadas, ou a baixar na prévia). */
-  baixas: BaixaBling[];
-  /** Pagas no Bling, mas não baixei sozinho: valor diferente, sem data ou com pagamento já lançado aqui. */
-  baixasIgnoradas: BaixaBling[];
   periodo: { dataInicial: string | null; dataFinal: string | null };
   consultas: string[];
   lidos: number;
@@ -459,9 +434,6 @@ function relatorioVazio(opcoes: OpcoesSincronizarContasPagar, consultas: string[
   return {
     modo: opcoes.modo,
     gravado: false,
-    somenteBaixas: !!opcoes.somenteBaixas,
-    baixas: [],
-    baixasIgnoradas: [],
     periodo: { dataInicial: opcoes.dataInicial || null, dataFinal: opcoes.dataFinal || null },
     consultas,
     lidos: interrompido?.titulosLidos ?? 0,
@@ -515,9 +487,7 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
   }
 
   const locais = (await banco.contaPagar.findMany({
-    where: opcoes.somenteBaixas
-      ? { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }, { situacao: { in: ['ABERTO', 'PARCIAL'] } }] }
-      : { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }] },
+    where: { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }] },
     select: {
       id: true,
       blingId: true,
@@ -602,51 +572,6 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
     }
   }
 
-  if (opcoes.somenteBaixas) {
-    // Contas que vieram do relatório do Bling (id "RELCP:...") ou foram lançadas aqui não têm o id
-    // da API. Para a baixa, casa pelo fornecedor (id, nome ou nº do documento), valor e vencimento.
-    const nomesBling = new Map<string, string | null>();
-    const semIdDaApi = (c: ContaLocal) => !c.blingId || !/^\d+$/.test(c.blingId);
-    const candidatas = locais.filter((c) => semIdDaApi(c) && (c.situacao === 'ABERTO' || c.situacao === 'PARCIAL'));
-    for (const plano of planos) {
-      if (plano.local || plano.acao !== 'criar') continue;
-      const t = plano.titulo;
-      if (t.situacaoLocal !== 'PAGO' && t.situacaoLocal !== 'PARCIAL') continue;
-      let nome = t.contatoNome;
-      if (!nome && t.contatoBlingId) {
-        if (!nomesBling.has(t.contatoBlingId)) {
-          try {
-            const r = await leitor.get<{ data?: any }>(`/contatos/${t.contatoBlingId}`);
-            nomesBling.set(t.contatoBlingId, r?.data?.nome ? String(r.data.nome) : null);
-          } catch {
-            nomesBling.set(t.contatoBlingId, null);
-          }
-        }
-        nome = nomesBling.get(t.contatoBlingId) ?? null;
-      }
-      const doc = t.documento ? norm(t.documento) : '';
-      const bate = (c: ContaLocal) => {
-        if (usados.has(c.id) || !mesmoValor(c.valor, t.valor)) return false;
-        const porDocumento = !!doc && norm(c.observacoes || '').includes(`documento: ${doc}`);
-        if (diaISO(c.vencimento) !== t.vencimentoDia && !porDocumento) return false;
-        if (porDocumento) return true;
-        if (t.contatoBlingId && c.contato?.blingId === t.contatoBlingId) return true;
-        return !!nome && !!c.contato?.nome && norm(c.contato.nome) === norm(nome);
-      };
-      const achadas = candidatas.filter(bate);
-      if (achadas.length === 1) {
-        usados.add(achadas[0].id);
-        plano.local = achadas[0];
-        plano.acao = 'vincular';
-        plano.preservar = comMovimento.has(achadas[0].id);
-      } else if (achadas.length > 1) {
-        plano.acao = 'ambiguo';
-        plano.duplicatas = achadas;
-        plano.motivoDuplicata = 'Mais de uma conta em aberto aqui com o mesmo fornecedor, valor e vencimento. Não dei baixa sozinho.';
-      }
-    }
-  }
-
   const pendentes: Pendente[] = [];
   const precisa = (tipo: Pendente['tipo'], blingId: string | null, jaTem: boolean, nome: string | null, reserva: string) => {
     if (!blingId || jaTem || pendentes.some((p) => p.tipo === tipo && p.blingId === blingId)) return;
@@ -661,10 +586,7 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
   }
 
   const falhou = new Set<string>();
-  const somenteBaixas = !!opcoes.somenteBaixas;
-  const baixas: BaixaBling[] = [];
-  const baixasIgnoradas: BaixaBling[] = [];
-  if (aplicar && !somenteBaixas) {
+  if (aplicar) {
     for (const c of carimbos) {
       try {
         await banco.contato.update({ where: { id: c.id }, data: { blingId: c.blingId } });
@@ -720,59 +642,6 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
     if (plano.acao === 'ambiguo') continue;
     const t = plano.titulo;
     const local = plano.local;
-    if (somenteBaixas) {
-      if (!local) continue;
-      const pagaNoBling = t.situacaoLocal === 'PAGO' || t.situacaoLocal === 'PARCIAL';
-      const abertaAqui = local.situacao === 'ABERTO' || local.situacao === 'PARCIAL';
-      if (!pagaNoBling || !abertaAqui || t.valorPago <= local.valorPago + 0.009) continue;
-      const item: BaixaBling = {
-        contaId: local.id,
-        blingId: t.blingId,
-        fornecedor: local.contato?.nome ?? t.contatoNome ?? null,
-        descricao: local.descricao,
-        valor: local.valor,
-        vencimento: diaISO(local.vencimento),
-        situacaoAntes: local.situacao,
-        situacaoBling: t.situacaoLocal,
-        valorPagoBling: t.valorPago,
-        dataPagamento: t.dataPagamento ? diaISO(t.dataPagamento) : null,
-      };
-      if (plano.preservar) {
-        baixasIgnoradas.push({ ...item, motivo: 'Já tem pagamento lançado no meu-bling. Confira à mão.' });
-        continue;
-      }
-      if (Math.abs(t.valor - local.valor) > 0.009) {
-        baixasIgnoradas.push({ ...item, motivo: `Valor diferente: Bling ${t.valor.toFixed(2)} x meu-bling ${local.valor.toFixed(2)}.` });
-        continue;
-      }
-      if (!t.dataPagamento) {
-        baixasIgnoradas.push({ ...item, motivo: 'O Bling não informou a data do pagamento.' });
-        continue;
-      }
-      baixas.push(item);
-      if (!aplicar) continue;
-      const nota = `Baixa conferida com o Bling em ${diaISO(agora)}: ${t.situacaoLocal === 'PAGO' ? 'paga' : 'paga em parte'} em ${diaISO(t.dataPagamento)}, R$ ${t.valorPago.toFixed(2)} (Bling ${t.blingId}).`;
-      try {
-        await banco.contaPagar.update({
-          where: { id: local.id },
-          data: {
-            situacao: t.situacaoLocal,
-            valorPago: t.valorPago,
-            dataPagamento: t.dataPagamento,
-            situacaoBling: t.situacaoBling,
-            sincronizadoEm: agora,
-            ...(local.blingId && /^\d+$/.test(local.blingId) ? {} : { blingId: t.blingId }),
-            observacoes: [local.observacoes, nota].filter(Boolean).join('\n').slice(0, 2000),
-          },
-        });
-      } catch (e) {
-        falhou.add(t.blingId);
-        baixas.pop();
-        baixasIgnoradas.push({ ...item, motivo: `Erro ao gravar: ${mensagem(e)}` });
-        erros.push({ blingId: t.blingId, motivo: mensagem(e) });
-      }
-      continue;
-    }
     let origemTipo = 'MANUAL';
     let origemId: number | null = null;
     if (local && local.origemTipo && local.origemTipo !== 'MANUAL') {
@@ -894,13 +763,12 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
       contasLocais: p.duplicatas.map((c) => ({ id: c.id, descricao: c.descricao, blingId: c.blingId })),
     }));
 
-  const criados = somenteBaixas ? 0 : planos.filter((p) => p.acao === 'criar' && !falhou.has(p.titulo.blingId)).length;
-  const atualizados = somenteBaixas ? 0 : planos.filter((p) => p.acao === 'atualizar' && !falhou.has(p.titulo.blingId)).length;
-  const vinculados = somenteBaixas ? 0 : planos.filter((p) => p.acao === 'vincular' && !falhou.has(p.titulo.blingId)).length;
-  const preservados = somenteBaixas ? 0 : planos.filter((p) => p.preservar && p.acao !== 'ambiguo' && !falhou.has(p.titulo.blingId)).length;
+  const criados = planos.filter((p) => p.acao === 'criar' && !falhou.has(p.titulo.blingId)).length;
+  const atualizados = planos.filter((p) => p.acao === 'atualizar' && !falhou.has(p.titulo.blingId)).length;
+  const vinculados = planos.filter((p) => p.acao === 'vincular' && !falhou.has(p.titulo.blingId)).length;
+  const preservados = planos.filter((p) => p.preservar && p.acao !== 'ambiguo' && !falhou.has(p.titulo.blingId)).length;
   const log = [
-    aplicar ? (somenteBaixas ? 'Conferência de baixas aplicada.' : 'Sincronização aplicada.') : 'Prévia: nada foi gravado.',
-    ...(somenteBaixas ? [`${baixas.length} contas ${aplicar ? 'baixadas' : 'seriam baixadas'} com a data e o valor do Bling; ${baixasIgnoradas.length} pagas no Bling ficaram para conferir à mão.`] : []),
+    aplicar ? 'Sincronização aplicada.' : 'Prévia: nada foi gravado.',
     `${lista.itens.length} títulos na listagem, ${titulos.length} detalhes lidos.`,
     aplicar
       ? `${criados} criados, ${atualizados} atualizados, ${vinculados} títulos de compra vinculados, ${preservados} com pagamento feito no meu-bling (valor pago e situação preservados).`
@@ -912,9 +780,6 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
   return {
     modo: opcoes.modo,
     gravado: aplicar,
-    somenteBaixas,
-    baixas,
-    baixasIgnoradas,
     periodo: { dataInicial: opcoes.dataInicial || null, dataFinal: opcoes.dataFinal || null },
     consultas: lista.consultas,
     lidos: lista.itens.length,

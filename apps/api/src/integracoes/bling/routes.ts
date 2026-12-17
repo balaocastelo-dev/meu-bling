@@ -15,15 +15,13 @@ const states = new Map<string, number>(); // state OAuth → timestamp
 
 export default async function blingRoutes(app: FastifyInstance) {
   const cfg = app.exigirPerfil('ADMIN', 'GERENTE');
-  /** O financeiro confere as baixas com o Bling na tela de contas a pagar (só baixas; a sincronização completa segue com ADMIN/GERENTE). */
-  const fin = app.exigirPerfil('ADMIN', 'GERENTE', 'FINANCEIRO');
 
   const exigirToken = async () => {
     const st = await blingStatus();
     if (!st.conectado) throw new AppError('Conecte o Bling em Configurações', 422, 'BLING_DESCONECTADO');
   };
 
-  app.get('/api/v1/bling/status', { preHandler: fin }, async () => {
+  app.get('/api/v1/bling/status', { preHandler: cfg }, async () => {
     const st = await blingStatus();
     const ultima = await prisma.configuracao.findUnique({ where: { chave: 'bling.ultimaImportacao' } });
     return { conectado: st.conectado, configurado: st.configurado, expira: st.expira, ultimaImportacao: ultima?.valor || null, callbackUrl: urlCallback(), importacao: { emAndamento: estadoImportacao().emAndamento } };
@@ -97,24 +95,22 @@ export default async function blingRoutes(app: FastifyInstance) {
       modo: z.enum(['previa', 'aplicar']),
       dataInicial: periodo.optional(),
       dataFinal: periodo.optional(),
-      somenteBaixas: z.boolean().optional(),
     })
     .refine((b) => (!b.dataInicial && !b.dataFinal) || (!!b.dataInicial && !!b.dataFinal), {
       message: 'Informe as duas datas do período, ou deixe as duas em branco para varrer todas as situações.',
     });
 
   /** Prévia não grava. Aplicar usa a mesma sincronização e grava. Não lança pagamento antigo no caixa. */
-  app.post('/api/v1/bling/contas-pagar/sincronizar', { preHandler: fin }, async (req, reply) => {
+  app.post('/api/v1/bling/contas-pagar/sincronizar', { preHandler: cfg }, async (req, reply) => {
     await exigirToken();
     if (estadoImportacao().emAndamento) throw new AppError('Já existe uma importação em andamento.', 409, 'IMPORTACAO_EM_ANDAMENTO');
     const b = syncSchema.parse(req.body);
-    if (!b.somenteBaixas && req.user.perfil === 'FINANCEIRO') throw new AppError('A sincronização completa é só para administrador ou gerente. Use "Conferir com o Bling" em Contas a pagar.', 403, 'SEM_PERMISSAO');
-    const r = iniciarSincronizacaoContasPagar({ modo: b.modo, dataInicial: b.dataInicial, dataFinal: b.dataFinal, somenteBaixas: b.somenteBaixas });
-    await auditar(req, 'Empresa', 1, 'ACAO', { acao: 'bling.sincronizar-contas-pagar', modo: b.modo, dataInicial: b.dataInicial ?? null, dataFinal: b.dataFinal ?? null, somenteBaixas: !!b.somenteBaixas });
+    const r = iniciarSincronizacaoContasPagar({ modo: b.modo, dataInicial: b.dataInicial, dataFinal: b.dataFinal });
+    await auditar(req, 'Empresa', 1, 'ACAO', { acao: 'bling.sincronizar-contas-pagar', modo: b.modo, dataInicial: b.dataInicial ?? null, dataFinal: b.dataFinal ?? null });
     return reply.code(202).send({ emAndamento: true, modo: r.modo, iniciadoEm: r.iniciadoEm });
   });
 
-  app.get('/api/v1/bling/contas-pagar/sincronizar/status', { preHandler: fin }, async () => estadoSincronizacaoContasPagar());
+  app.get('/api/v1/bling/contas-pagar/sincronizar/status', { preHandler: cfg }, async () => estadoSincronizacaoContasPagar());
 
   /** Importa CSV exportado do Bling (contatos ou produtos). */
   app.post('/api/v1/bling/importar-csv', { preHandler: cfg }, async (req) => {
