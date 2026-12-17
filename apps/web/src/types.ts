@@ -1323,9 +1323,26 @@ export interface LinhaSituacaoSync {
   saldo: number;
 }
 
+export interface BaixaBling {
+  contaId: number;
+  blingId: string;
+  fornecedor: string | null;
+  descricao: string;
+  valor: number;
+  vencimento: string;
+  situacaoAntes: string;
+  situacaoBling: string;
+  valorPagoBling: number;
+  dataPagamento: string | null;
+  motivo?: string;
+}
+
 export interface RelatorioContasPagarBling {
   modo: 'previa' | 'aplicar';
   gravado: boolean;
+  somenteBaixas?: boolean;
+  baixas?: BaixaBling[];
+  baixasIgnoradas?: BaixaBling[];
   periodo: { dataInicial: string | null; dataFinal: string | null };
   consultas: string[];
   lidos: number;
