@@ -5,7 +5,7 @@ Tela: **Configurações → API e integrações** (`www.balao.info/sistema/confi
 ## Como funciona
 - Cada sistema ou agente ganha uma **chave** (`mb_` + 48 caracteres). A chave aparece **uma vez** ao criar; no banco fica só o hash.
 - Por chave, o ADMIN escolhe o nível em cada área: **Nada · Ler · Gravar (inclui ler) · Total (inclui excluir)**.
-  Áreas: clientes, produtos/estoque, vendas/orçamentos, compras, OS, financeiro (inclui baixas, estornos, transferências, conciliação e sincronizar Open Finance), notas fiscais, comissões/metas, relatórios (só leitura), mensagens (WhatsApp/e-mail), cadastros auxiliares, **auditoria e saúde do sistema** (só leitura). Botão **"Liberar tudo"** no formulário da chave.
+  Áreas: clientes, produtos/estoque, vendas/orçamentos, compras, OS, financeiro (inclui baixas, estornos, transferências, conciliação e sincronizar Open Finance), notas fiscais, comissões/metas, relatórios (só leitura), mensagens (WhatsApp/e-mail), cadastros auxiliares, **auditoria e saúde do sistema** (só leitura), **avisos dos bots** (`avisos_bots`: leitura lista, gravação publica). Botão **"Liberar tudo"** no formulário da chave.
 - A chave usa **as mesmas rotas `/api/v1`** das telas (contrato em `API.md`). GET = ler; POST/PUT = gravar; DELETE = total. **Ações sem volta também exigem total:** cancelar NF, inutilizar numeração e pagar comissões.
 - **Nunca** abrem para chave: usuários, login/senha, as próprias chaves/webhooks, certificado, SMTP, logo, alterar empresa, configurações, criar/alterar situações e transições, Bling, ligar/desligar banco no Open Finance, conectar/desconectar WhatsApp, catálogo do site. Rota fora das áreas = fechada.
 - **Varredura (desde 24/10/2026):** 194 endpoints documentados cobrem todas as rotas abertas para chave. O teste `testes/api-cobertura.ts` reprova rota nova aberta sem documentação, e endpoint documentado que não existe.
@@ -34,6 +34,30 @@ Cada ferramenta chama a própria API com a mesma chave — permissões, limite e
 - Claude Desktop/Cursor: `{"mcpServers":{"meu-bling":{"type":"http","url":".../api/v1/mcp","headers":{"X-API-Key":"mb_..."}}}}`
 - claude.ai (conector personalizado): `.../api/v1/mcp/mb_...` (ligar "permitir na URL").
 - ChatGPT (GPT Actions): importar `.../externo/openapi.json`, autenticação por cabeçalho `X-API-Key`.
+
+## Avisos dos bots (mural e pop-up)
+
+Área da chave: **`avisos_bots`**. Na tela Configurações → API e integrações, ao criar ou editar a chave, a linha **Avisos dos bots** oferece Nada, Ler, Gravar e Total. **Ler** (`LEITURA`) lista; **Gravar** (`GRAVACAO`) publica e inclui a leitura. Dispensar e arquivar não abrem para chave — só o ADMIN logado na tela.
+
+```
+POST /avisos-bots
+X-API-Key: mb_...     (ou Authorization: Bearer mb_... ; ou JWT de um ADMIN)
+Content-Type: application/json
+
+{
+  "titulo": "Campanha pausada",          // obrigatório, 1–160
+  "texto": "Sem verba hoje.",            // obrigatório, 1–4000 (quebra de linha é preservada)
+  "nivel": "aviso",                      // opcional: info | aviso | urgente (padrão aviso)
+  "origem": "Google Ads",                // opcional, até 80 (padrão "Bot")
+  "link": "https://ads.google.com",      // opcional: http://, https:// ou caminho /interno
+  "popup": true,                         // opcional, padrão true
+  "expiraEm": "2026-12-31T23:59:00.000Z" // opcional, ISO
+}
+```
+
+Resposta `201` com o aviso criado. `GET /avisos-bots` devolve `{ data, pendentes }`, ativos e não expirados, ordem urgente → aviso → info e mais recentes primeiro, com `dispensado` para o administrador da chave. `?historico=1` inclui arquivados e expirados. `?somentePendentes=1` tira os já dispensados.
+
+O pop-up abre só para perfil `ADMIN`. "Entendi / Dispensar" grava a dispensa naquele `usuarioId` e o aviso continua no mural para os outros administradores.
 
 ## Webhooks de saída
 O MEU BLING faz POST JSON nos endereços cadastrados quando acontece: `venda.criada`, `venda.alterada`, `situacao.alterada`, `compra.criada`, `os.criada`, `os.orcamento`, `nfe.autorizada`, `nfe.cancelada`, `conta.recebida`, `conta.paga` (ou todos).

@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useWhatsappStatus } from '@/hooks/useEmpresa';
 import { iniciais, rotulo } from '@/lib/format';
 import { SinoRobo } from '@/components/compartilhados/RoboSaude';
+import { SinoAvisosBots } from '@/components/compartilhados/AvisosBots';
 import { SinoLembretes } from '@/components/compartilhados/Lembretes';
 import { BotaoChat } from '@/components/chat/BotaoChat';
 
@@ -99,6 +100,7 @@ export function Topbar({ menuAberto = false, onAbrirMenu, onAbrirBusca }: { menu
         </div>
 
         <BotaoChat />
+        <SinoAvisosBots />
         <SinoRobo />
         <SinoLembretes />
 

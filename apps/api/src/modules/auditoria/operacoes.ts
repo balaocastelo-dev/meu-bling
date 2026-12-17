@@ -88,6 +88,7 @@ export const NOME_TABELA: Record<string, [string, string]> = {
   WebhookSaida: ['webhook', 'webhooks'],
   RoboSaudeAviso: ['aviso do Robô da Saúde', 'avisos do Robô da Saúde'],
   Lembrete: ['lembrete', 'lembretes'],
+  AvisoBot: ['aviso de bot', 'avisos de bots'],
   HistoricoSituacao: ['histórico de situação', 'históricos de situação'],
   Comissao: ['comissão', 'comissões'],
   Desafio: ['desafio', 'desafios'],

@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
 import { ChatProvider } from '@/components/chat/ChatProvider';
+import { PopupAvisosBots } from '@/components/compartilhados/AvisosBots';
 import { useAuth } from '@/stores/auth';
 import { useApresentacao } from '@/stores/apresentacao';
 import { useRenovacaoSessao } from '@/lib/renovarSessao';
@@ -90,6 +91,7 @@ export function AppShell() {
       <CommandPalette aberto={buscaAberta} onFechar={() => setBuscaAberta(false)} />
       {/* chat da equipe: tempo real, avisos de mensagem e chamadas em qualquer tela */}
       <ChatProvider />
+      {!apresentando && <PopupAvisosBots />}
     </div>
     </MotionConfig>
   );

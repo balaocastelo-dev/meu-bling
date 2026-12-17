@@ -57,6 +57,8 @@ const REGRAS: Regra[] = [
   { teste: /^\/auditoria\/painel(\/|$)/, perfis: ['ADMIN'] },
   { teste: /^\/auditoria(\/|$)/, perfis: GESTAO },
   { teste: /^\/diagnostico(\/|$)/, perfis: ['ADMIN'] },
+  // Mural de avisos dos bots: pop-up, leitura e dispensa só do administrador
+  { teste: /^\/avisos-bots(\/|$)/, perfis: ['ADMIN'] },
   // lembretes do Robô da Saúde para quem está logado (OS sem custo → técnico, venda sem custo → vendedor): todos
   { teste: /^\/robo-saude\/lembretes$/, perfis: 'TODOS' },
   { teste: /^\/robo-saude(\/|$)/, perfis: ['ADMIN'] },

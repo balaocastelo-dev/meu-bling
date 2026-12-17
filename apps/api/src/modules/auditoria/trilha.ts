@@ -157,7 +157,7 @@ export const CATEGORIA_TABELA: Record<string, string> = {
   Notificacao: 'comunicacao', TemplateNotificacao: 'comunicacao',
   Usuario: 'acessos', ChaveApi: 'acessos',
   Empresa: 'configuracoes', Configuracao: 'configuracoes', Situacao: 'configuracoes', SituacaoTransicao: 'configuracoes', Sequencia: 'configuracoes', WebhookSaida: 'configuracoes',
-  RoboSaudeAviso: 'sistema', Lembrete: 'sistema', HistoricoSituacao: 'sistema',
+  RoboSaudeAviso: 'sistema', Lembrete: 'sistema', HistoricoSituacao: 'sistema', AvisoBot: 'sistema',
 };
 /** a categoria da operação é a da tabela mais "importante" tocada */
 const PESO_CATEGORIA: Record<string, number> = { fiscal: 10, vendas: 9, financeiro: 8, os: 7, compras: 6, consignacao: 5, estoque: 4, comissoes: 3, cadastros: 2, acessos: 2, configuracoes: 1, comunicacao: 1, sistema: 0 };

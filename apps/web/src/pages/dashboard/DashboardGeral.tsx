@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MensagensCard } from '@/components/chat/MensagensCard';
 import { BlocosAlerta } from '@/components/dashboard/BlocosAlerta';
 import { CardRoboSaude } from '@/components/compartilhados/RoboSaude';
+import { CardAvisosBots } from '@/components/compartilhados/AvisosBots';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, type Variants } from 'framer-motion';
 import clsx from 'clsx';
@@ -339,6 +340,11 @@ export default function DashboardGeral({ acoesExtras }: { acoesExtras?: React.Re
 
       {/* ===== DETALHES (menos importante) daqui para baixo ===== */}
       <SecaoDetalhes dica="role para ver mais" />
+
+      {/* Mural de avisos dos bots (só ADMIN) */}
+      <Aparecer>
+        <CardAvisosBots />
+      </Aparecer>
 
       {/* Robô da Saúde (só ADMIN): corrige sozinho e deixa o resto com o botão pronto */}
       <Aparecer>

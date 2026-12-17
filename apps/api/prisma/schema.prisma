@@ -152,6 +152,7 @@ model Usuario {
   pushAssinaturas   PushAssinatura[]
   lancamentosConfiados    LancamentoAutomatico[] @relation("LancamentoConfiado")
   lancamentosContestados  LancamentoAutomatico[] @relation("LancamentoContestado")
+  leiturasAvisos          AvisoBotLeitura[]
 }
 
 /// Lembrete do "Meu Dashboard": do próprio usuário ou enviado pela gestão (gestor/gerente) para alguém da equipe.
@@ -174,6 +175,42 @@ model Lembrete {
   atualizadoEm  DateTime  @updatedAt
 
   @@index([paraUsuarioId, concluidoEm, data])
+}
+
+/// Aviso publicado por um bot (Google Ads, Mercado Livre, etc.) no mural do administrador.
+model AvisoBot {
+  id           Int       @id @default(autoincrement())
+  titulo       String
+  texto        String
+  /// info | aviso | urgente
+  nivel        String    @default("aviso")
+  /// de qual bot veio (ex.: "Google Ads", "Mercado Livre")
+  origem       String    @default("Bot")
+  /// http(s) ou caminho interno começando com /
+  link         String?
+  /// abre o pop-up ao entrar no sistema
+  popup        Boolean   @default(true)
+  ativo        Boolean   @default(true)
+  expiraEm     DateTime?
+  criadoEm     DateTime  @default(now())
+  atualizadoEm DateTime  @updatedAt
+
+  leituras AvisoBotLeitura[]
+
+  @@index([ativo, expiraEm])
+}
+
+/// Dispensa individual: o aviso some do pop-up só para este usuário e continua no mural.
+model AvisoBotLeitura {
+  id           Int      @id @default(autoincrement())
+  aviso        AvisoBot @relation(fields: [avisoId], references: [id], onDelete: Cascade)
+  avisoId      Int
+  usuario      Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  usuarioId    Int
+  dispensadoEm DateTime @default(now())
+
+  @@unique([avisoId, usuarioId])
+  @@index([usuarioId])
 }
 
 model Vendedor {
