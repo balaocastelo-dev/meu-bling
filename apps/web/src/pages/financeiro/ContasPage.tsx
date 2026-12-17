@@ -212,17 +212,25 @@ export function ContasPage({ tipo }: Props) {
       chave: 'valor',
       titulo: 'Valor',
       direita: true,
-      largura: '120px',
-      render: (c) => (
-        <div>
-          <span className="font-medium">{moeda(c.valor)}</span>
-          {c.saldoNaoInformado ? (
-            <p className="text-[10px] text-amber-700" title="O Bling não informou quanto ainda falta. Não mostramos um saldo inventado.">saldo a informar</p>
-          ) : c.situacao === 'PARCIAL' ? (
-            <p className="text-[10px] text-slate-500">falta {moeda(saldoDe(c))}</p>
-          ) : null}
-        </div>
-      ),
+      largura: '132px',
+      render: (c) => {
+        const pago = valorPago(c);
+        const saldo = saldoDe(c);
+        const parcial = !c.saldoNaoInformado && c.situacao !== 'CANCELADO' && pago > 0.009 && saldo > 0.009;
+        return (
+          <div>
+            <span className="font-medium" title="Valor da conta">{moeda(c.valor)}</span>
+            {c.saldoNaoInformado ? (
+              <p className="text-[10px] text-amber-700" title="O Bling não informou quanto ainda falta. Não mostramos um saldo inventado.">saldo a informar</p>
+            ) : parcial ? (
+              <>
+                <p className="text-[10px] text-emerald-700">pago {moeda(pago)}</p>
+                <p className="text-[10px] text-slate-500">falta {moeda(saldo)}</p>
+              </>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       chave: 'situacao',
@@ -350,6 +358,7 @@ export function ContasPage({ tipo }: Props) {
           <span>Quantidade: <b className="num text-slate-800">{t?.quantidade ?? resp?.meta.total ?? '—'}</b></span>
           <span>Valor total: <b className="num text-emerald-700">{moeda(t?.valorTotal)}</b></span>
           <span>Saldo em aberto: <b className="num text-slate-800">{moeda(t?.saldoTotal)}</b></span>
+          <span>Parciais: <b className={clsx('num', (t?.parcial ?? 0) > 0 ? 'text-amber-700' : 'text-slate-800')}>{moeda(t?.parcial)}</b></span>
           <span>Atrasadas: <b className={clsx('num', (t?.atrasado ?? 0) > 0 ? 'text-red-600' : 'text-slate-800')}>{moeda(t?.atrasado)}</b></span>
         </div>
         <Table
@@ -417,12 +426,13 @@ export function ContasPage({ tipo }: Props) {
             <div className="mt-3 space-y-1 border-t border-slate-100 pt-2">
               {[
                 { valor: 'ABERTO', rotulo: 'Em aberto', total: t?.aberto, icone: <Clock className="h-3.5 w-3.5" /> },
+                { valor: 'PARCIAL', rotulo: 'Parciais', total: t?.parcial, icone: <Wallet className="h-3.5 w-3.5" /> },
                 { valor: 'ATRASADO', rotulo: 'Atrasadas', total: t?.atrasado, icone: <TriangleAlert className="h-3.5 w-3.5" /> },
                 { valor: ehReceber ? 'RECEBIDO' : 'PAGO', rotulo: ehReceber ? 'Recebidas' : 'Pagas', total: ehReceber ? t?.recebido : t?.pago, icone: <CircleDollarSign className="h-3.5 w-3.5" /> },
               ].map((o) => (
                 <button key={o.valor} type="button" onClick={() => pg.setFiltro('situacao', situacaoAtiva === o.valor ? '' : o.valor)} className={clsx('flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-slate-50', situacaoAtiva === o.valor && 'bg-brand-50 font-semibold')}>
                   <span className="flex items-center gap-1.5 text-slate-600">{o.icone}{o.rotulo}</span>
-                  <span className={clsx('num', o.valor === 'ATRASADO' && (o.total ?? 0) > 0 ? 'text-red-600' : 'text-slate-800')}>{moeda(o.total)}</span>
+                  <span className={clsx('num', o.valor === 'ATRASADO' && (o.total ?? 0) > 0 ? 'text-red-600' : o.valor === 'PARCIAL' && (o.total ?? 0) > 0 ? 'text-amber-700' : 'text-slate-800')}>{moeda(o.total)}</span>
                 </button>
               ))}
             </div>
@@ -456,18 +466,25 @@ function BaixaModal({ tipo, contas, onFechar, onConcluido, contasFin, formas }: 
   const [valorEditado, setValorEditado] = useState(false);
 
   useEffect(() => {
-    if (contas?.length) {
-      setDataBaixa(hoje());
-      setContaFin(contasFin.find((c) => c.padrao)?.id ?? contasFin[0]?.id ?? '');
-      setForma(contas[0].formaPagamentoId ?? '');
-      setValor(Math.round(contas.reduce((s, c) => s + saldoDe(c), 0) * 100) / 100);
-      setValorEditado(false);
-      setJuros(0);
-      setDesconto(0);
-      setObs('');
-      setProgresso(null);
-    }
-  }, [contas, contasFin]);
+    if (!contas?.length) return;
+    setDataBaixa(hoje());
+    setContaFin(contasFin.find((c) => c.padrao)?.id ?? contasFin[0]?.id ?? '');
+    setForma(contas[0].formaPagamentoId ?? '');
+    setValor(Math.round(contas.reduce((s, c) => s + saldoDe(c), 0) * 100) / 100);
+    setValorEditado(false);
+    setJuros(0);
+    setDesconto(0);
+    setObs('');
+    setProgresso(null);
+    // Só reinicia ao abrir (nova lista). Trocar a referência das contas financeiras não apaga o valor digitado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contas]);
+
+  useEffect(() => {
+    if (!contas?.length || contaFin !== '') return;
+    const id = contasFin.find((c) => c.padrao)?.id ?? contasFin[0]?.id;
+    if (id) setContaFin(id);
+  }, [contas, contasFin, contaFin]);
 
   const saldoAtual = contas?.length ? Math.round(contas.reduce((s, c) => s + saldoDe(c), 0) * 100) / 100 : 0;
   // se o valor não foi digitado, acompanha juros/desconto (pagamento integral)
@@ -522,13 +539,20 @@ function BaixaModal({ tipo, contas, onFechar, onConcluido, contasFin, formas }: 
         </>
       }
     >
+      {!lote && (
+        <div className="mb-3 grid grid-cols-3 gap-2">
+          <Resumo rotulo="Valor da conta" valor={moeda(contas[0].valor)} />
+          <Resumo rotulo={ehReceber ? 'Já recebido' : 'Já pago'} valor={moeda(jaPago)} tom="verde" />
+          <Resumo rotulo="Saldo" valor={moeda(saldo)} tom={saldo > 0.009 ? 'ambar' : 'verde'} />
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <DateInput label="Data" value={dataBaixa} onChange={setDataBaixa} />
         <Select label="Conta financeira" obrigatorio value={contaFin} onChange={(e) => setContaFin(e.target.value ? Number(e.target.value) : '')} opcoes={opcoesDe(contasFin)} placeholder="—" />
         <Select label="Forma de pagamento" value={forma} onChange={(e) => setForma(e.target.value ? Number(e.target.value) : '')} opcoes={opcoesDe(formas)} placeholder="—" />
         {!lote && (
           <>
-            <MoneyInput label={ehReceber ? 'Valor recebido agora' : 'Valor pago agora'} value={valor} onChange={(v) => { setValor(v); setValorEditado(true); }} />
+            <MoneyInput label={ehReceber ? 'Valor recebido agora' : 'Valor pago agora'} value={valor} onChange={(v) => { setValor(v); setValorEditado(true); }} ajuda="Vem preenchido com o saldo. Digite um valor menor para lançar só uma parte." />
             <MoneyInput label="Juros / multa" value={juros} onChange={setJuros} />
             <MoneyInput label="Desconto" value={desconto} onChange={setDesconto} />
           </>
@@ -613,6 +637,7 @@ function DetalheContaModal({ tipo, id, onFechar, onPagar, onEditar, onInformar, 
   const aberta = c && (c.situacao === 'ABERTO' || c.situacao === 'PARCIAL');
   const pago = c ? valorPago(c) : 0;
   const semMovimento = c ? Math.round((pago - pagos.reduce((s, m) => s + m.valor, 0)) * 100) / 100 : 0;
+  const situacao = c ? situacaoBling(c, ehReceber) : null;
 
   return (
     <Modal
@@ -639,7 +664,7 @@ function DetalheContaModal({ tipo, id, onFechar, onPagar, onEditar, onInformar, 
             <Resumo rotulo="Juros / desconto" valor={`${moeda(c.juros)} / ${moeda(c.desconto)}`} />
             <Resumo rotulo="Falta" valor={c.saldoNaoInformado ? 'a informar' : moeda(saldoDe(c))} tom={c.saldoNaoInformado || saldoDe(c) > 0 ? 'ambar' : 'verde'} />
           </div>
-          <div className="flex items-center gap-2"><Badge tom={tomPorStatus(c.atrasada ? 'ATRASADO' : c.situacao)}>{rotulo(c.atrasada ? 'ATRASADO' : c.situacao)}</Badge>{c.saldoNaoInformado && <span className="text-xs text-amber-700">Veio do Bling sem saldo. Informe quanto ainda falta — não inventamos esse valor.</span>}{!c.saldoNaoInformado && c.situacao === 'PARCIAL' && <span className="text-xs text-slate-500">{ehReceber ? 'Recebida' : 'Paga'} em parte — o restante continua em aberto.</span>}</div>
+          <div className="flex items-center gap-2">{situacao && <Badge tom={situacao.tom}>{situacao.texto}</Badge>}{c.saldoNaoInformado && <span className="text-xs text-amber-700">Veio do Bling sem saldo. Informe quanto ainda falta — não inventamos esse valor.</span>}{!c.saldoNaoInformado && c.situacao === 'PARCIAL' && <span className="text-xs text-slate-500">{ehReceber ? 'Recebida' : 'Paga'} em parte — o restante continua em aberto.</span>}</div>
 
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{ehReceber ? 'Recebimentos' : 'Pagamentos'} ({pagos.length})</p>

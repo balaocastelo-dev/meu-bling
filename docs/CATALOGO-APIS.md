@@ -374,7 +374,7 @@ Legenda das colunas:
 | `POST` | `/contas-pagar/:id/estornar` | Desfaz TODAS as baixas da conta a pagar. | ADMIN, GERENTE, FINANCEIRO | `financeiro` · GRAVACAO |
 | `POST` | `/contas-pagar/:id/gerar-proxima` | Gera a próxima ocorrência de uma conta recorrente. | ADMIN, GERENTE, FINANCEIRO | `financeiro` · GRAVACAO |
 | `POST` | `/contas-pagar/:id/pagamentos/:movimentoId/estornar` | Estorna só um pagamento (baixa parcial) da conta, mantendo os outros. movimentoId vem de "lancamentos" no GET /contas-pagar/{id}. | ADMIN, GERENTE, FINANCEIRO | `financeiro` · GRAVACAO |
-| `GET` | `/contas-receber` | Contas a receber com totais (aberto, recebido, atrasado).<br>Filtros: `situacao`, `contatoId`, `vendedorId`, `categoriaId`, `contaFinanceiraId`, `origemTipo`, `origemId`, `dataInicial`, `dataFinal`, `tipoData`, `pesquisa`, `pagina`, `limite` | todos | `financeiro` · LEITURA |
+| `GET` | `/contas-receber` | Contas a receber com totais (aberto, parcial, recebido, atrasado) pelo saldo que ainda falta.<br>Filtros: `situacao`, `contatoId`, `vendedorId`, `categoriaId`, `contaFinanceiraId`, `origemTipo`, `origemId`, `dataInicial`, `dataFinal`, `tipoData`, `pesquisa`, `pagina`, `limite` | todos | `financeiro` · LEITURA |
 | `POST` | `/contas-receber` | Lança conta a receber avulsa. | ADMIN, GERENTE, FINANCEIRO | `financeiro` · GRAVACAO |
 | `DELETE` | `/contas-receber/:id` | Cancela a conta a receber. | ADMIN, GERENTE, FINANCEIRO | `financeiro` · TOTAL |
 | `GET` | `/contas-receber/:id` | Uma conta a receber com as baixas. | todos | `financeiro` · LEITURA |

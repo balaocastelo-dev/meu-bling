@@ -181,7 +181,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
         orderBy: [{ vencimento: 'asc' }, { id: 'asc' }],
         ...paginar(q),
       }),
-      prisma.contaReceber.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { valor: true, valorRecebido: true, juros: true, desconto: true, vencimento: true } }),
+      prisma.contaReceber.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { situacao: true, valor: true, valorRecebido: true, juros: true, desconto: true, vencimento: true } }),
       prisma.contaReceber.aggregate({ where: { ...where, situacao: { in: ['RECEBIDO', 'PARCIAL'] } }, _sum: { valorRecebido: true } }),
       prisma.contaReceber.findMany({ where: whereSit, select: { valor: true, valorRecebido: true, juros: true, desconto: true, situacao: true } }),
     ]);
@@ -195,6 +195,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       ),
       totais: {
         aberto: arredondar(abertas.reduce((s, c) => s + rest(c), 0)),
+        parcial: arredondar(abertas.filter((c) => c.situacao === 'PARCIAL').reduce((s, c) => s + rest(c), 0)),
         recebido: arredondar(recebidas._sum.valorRecebido || 0),
         atrasado: arredondar(abertas.filter((c) => c.vencimento < hoje).reduce((s, c) => s + rest(c), 0)),
         ...informacoesDoFiltro(filtradas, rest),
@@ -328,7 +329,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
         const pos = new Map(ids.map((id, i) => [id, i]));
         return linhas.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
       }),
-      prisma.contaPagar.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { valor: true, valorPago: true, juros: true, desconto: true, vencimento: true } }),
+      prisma.contaPagar.findMany({ where: { ...where, situacao: { in: ['ABERTO', 'PARCIAL'] } }, select: { situacao: true, valor: true, valorPago: true, juros: true, desconto: true, vencimento: true } }),
       prisma.contaPagar.aggregate({ where: { ...where, situacao: { in: ['PAGO', 'PARCIAL'] } }, _sum: { valorPago: true } }),
       prisma.contaPagar.findMany({ where: whereSit, select: { valor: true, valorPago: true, juros: true, desconto: true, situacao: true } }),
     ]);
@@ -343,6 +344,7 @@ export default async function financeiroRoutes(app: FastifyInstance) {
       ),
       totais: {
         aberto: arredondar(abertas.reduce((s, c) => s + rest(c), 0)),
+        parcial: arredondar(abertas.filter((c) => c.situacao === 'PARCIAL').reduce((s, c) => s + rest(c), 0)),
         pago: arredondar(pagas._sum.valorPago || 0),
         atrasado: arredondar(abertas.filter((c) => c.vencimento < hoje).reduce((s, c) => s + rest(c), 0)),
         ...informacoesDoFiltro(filtradas, rest),
