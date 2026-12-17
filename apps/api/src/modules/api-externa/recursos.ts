@@ -41,6 +41,7 @@ export const RECURSOS: Recurso[] = [
   { chave: 'comunicacao', nome: 'Mensagens (WhatsApp e e-mail)', descricao: 'Fila de mensagens, enviar WhatsApp/e-mail a clientes, reenviar, modelos de mensagem, status e reconexão do WhatsApp.', rotas: [/^\/notificacoes(\/|$)/, /^\/templates-notificacao(\/|$)/, /^\/whatsapp\/(status|enviar-teste|reconectar)$/] },
   { chave: 'cadastros', nome: 'Cadastros auxiliares', descricao: 'Vendedores, técnicos, depósitos, formas de pagamento, situações e transições (consulta) e dados da empresa (consulta).', rotas: [/^\/vendedores(\/|$)/, /^\/tecnicos(\/|$)/, /^\/depositos(\/|$)/, /^\/formas-pagamento(\/|$)/, /^\/situacoes(\/|$)/, /^\/empresa$/] },
   { chave: 'sistema', nome: 'Auditoria e saúde do sistema', descricao: 'Trilha de auditoria (quem fez o quê) e a conferência de Saúde do sistema.', rotas: [/^\/auditoria(\/|$)/, /^\/diagnostico(\/|$)/], maximo: 'LEITURA' },
+  { chave: 'avisos_bots', nome: 'Avisos dos bots', descricao: 'Mural de avisos: o bot publica (gravação) e consulta a lista (leitura). Dispensar e arquivar ficam só na tela do administrador.', rotas: [/^\/avisos-bots(\/|$)/] },
 ];
 
 /** Nunca abrem para chave de API, qualquer que seja a permissão. */
@@ -62,6 +63,10 @@ const BLOQUEADAS: { teste: RegExp; metodos?: string[] }[] = [
   { teste: /^\/consignacoes\/(regras|robo)$/, metodos: ['POST', 'PUT', 'PATCH', 'DELETE'] },
   // estorna CMV duplicado da compra paga ao finalizar: só o ADMIN, e o modo real só com OK
   { teste: /^\/vendas\/corrigir-cmv-duplicado$/ },
+  // dispensar e arquivar aviso é por usuário logado na tela; a chave só publica e lista
+  { teste: /^\/avisos-bots\/dispensar-todos$/ },
+  { teste: /^\/avisos-bots\/[^/]+\/dispensar$/ },
+  { teste: /^\/avisos-bots\/[^/]+$/, metodos: ['PUT', 'PATCH', 'DELETE'] },
 ];
 
 /**
@@ -453,6 +458,13 @@ export const ENDPOINTS: Endpoint[] = [
   { metodo: 'GET', caminho: '/situacoes/transicoes', recurso: 'cadastros', resumo: 'Transições permitidas de um módulo.', filtros: ['modulo'] },
   { metodo: 'GET', caminho: '/situacoes/acoes', recurso: 'cadastros', resumo: 'Ações automáticas disponíveis (lançar estoque, contas, NF-e, avisar cliente…).' },
   { metodo: 'GET', caminho: '/empresa', recurso: 'cadastros', resumo: 'Dados da empresa (sem segredos).' },
+
+  // ------------------------------------------------ avisos dos bots (mural + pop-up do ADMIN)
+  {
+    metodo: 'POST', caminho: '/avisos-bots', recurso: 'avisos_bots', resumo: 'Publica um aviso no mural do administrador. Com popup=true (padrão) o aviso abre sozinho para cada ADMIN que ainda não dispensou. Gravação inclui leitura.',
+    corpo: { titulo: 'Campanha pausada', texto: 'A campanha de notebooks ficou sem verba hoje.', nivel: 'aviso', origem: 'Google Ads', link: 'https://ads.google.com', popup: true, expiraEm: null },
+  },
+  { metodo: 'GET', caminho: '/avisos-bots', recurso: 'avisos_bots', resumo: 'Lista avisos ativos e não expirados, do mais urgente para o mais recente, com dispensado=true se o administrador desta chave já dispensou. historico=1 inclui inativos e expirados.', filtros: ['historico (1 inclui arquivados e expirados)', 'somentePendentes (1 só os ainda não dispensados)'] },
 
   // ------------------------------------------------ auditoria e saúde
   { metodo: 'GET', caminho: '/auditoria', recurso: 'sistema', resumo: 'Trilha de auditoria: quem fez o quê, quando.', filtros: ['entidade (Venda|OrdemServico|Contato|…)', 'entidadeId', 'limite'] },

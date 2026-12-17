@@ -199,6 +199,7 @@ const NOME_ENTIDADE: Record<string, string> = {
   Carne: 'o carnê',
   Consignacao: 'a consignação',
   Lembrete: 'o lembrete',
+  AvisoBot: 'o aviso do bot',
   MetaTecnico: 'a meta do técnico',
   Tecnico: 'o técnico',
   Deposito: 'o depósito',

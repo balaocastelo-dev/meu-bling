@@ -37,6 +37,7 @@ const SEM_JUROS = '20261113120000_link_parcelas_sem_juros';
 const CONTAS_PAGAR_BLING = '20261114133000_conta_pagar_sincronismo_bling';
 const INDICES_VENDA = '20261114190000_indices_movimento_venda';
 const PRAZO_GARANTIA = '20261202150000_prazo_garantia_venda';
+const AVISOS_BOTS = '20261217120000_avisos_bots';
 
 /** Colunas que a migração de transferência copia antes de trocar a tabela. */
 const COLUNAS_ANTIGAS = [
@@ -202,6 +203,7 @@ function lerEstado(DatabaseSync, arquivo) {
         colunas(db, 'VendaItem').includes('garantiaUnidade') &&
         colunas(db, 'Produto').includes('garantiaMeses') &&
         colunas(db, 'CategoriaProduto').includes('garantiaMeses'),
+      avisosBots: tabela(db, 'AvisoBot') && tabela(db, 'AvisoBotLeitura'),
       formato: classificarLancamento(nomes),
       aplicadas,
       falhas,
@@ -231,6 +233,7 @@ function baseline(estado) {
   if (estado.contasPagarBling) marcar.push(CONTAS_PAGAR_BLING);
   if (estado.indicesVenda) marcar.push(INDICES_VENDA);
   if (estado.prazoGarantia) marcar.push(PRAZO_GARANTIA);
+  if (estado.avisosBots) marcar.push(AVISOS_BOTS);
   if (estado.formato === 'inesperado') {
     console.log('[banco] LancamentoAutomatico não está no formato da migração. Não vou recriar a tabela.');
   } else if (estado.formato === 'antigo') {
