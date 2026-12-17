@@ -197,6 +197,9 @@ try {
   verifica(!quebra.gravado && (await prisma.contaPagar.count()) === antes && (await prisma.movimentoFinanceiro.count()) === movimentosAntes, 'falha de página não grava e não cria movimento');
 
   secao('Só baixas (Conferir com o Bling)');
+  const relcp = await prisma.contaPagar.create({
+    data: { blingId: 'RELCP:teste#1', contatoId: fornecedor.id, descricao: 'Do relatório do Bling', dataEmissao: dia('2026-01-02'), vencimento: dia('2026-01-20'), valor: 200, situacao: 'ABERTO', origemTipo: 'MANUAL' },
+  });
   const contasAntesBaixa = await prisma.contaPagar.count();
   const contatosAntesBaixa = await prisma.contato.count();
   const pBaixa = await sincronizarContasPagar({ ...opcoesBase, leitor: cliente({ listas: fixture.listagem, detalhes: fixture.detalhes }), modo: 'previa', somenteBaixas: true });
@@ -210,6 +213,9 @@ try {
   verifica((await prisma.contaPagar.count()) === contasAntesBaixa && (await prisma.contato.count()) === contatosAntesBaixa, 'só baixas não cria conta nem fornecedor');
   verifica((await prisma.movimentoFinanceiro.count()) === movimentosAntes, 'só baixas não lança movimento no caixa');
   verifica((await prisma.contaPagar.findUnique({ where: { blingId: '110' } }))?.valorPago === 40, 'pagamento feito aqui segue preservado');
+  verifica(pBaixa.baixasIgnoradas.some((b: any) => b.contaId === relcp.id && b.blingId === '101' && /data/.test(b.motivo)), 'conta do relatório (RELCP) casa por fornecedor, valor e vencimento; sem data de pagamento fica para conferir', pBaixa.baixasIgnoradas);
+  verifica((await prisma.contaPagar.findUnique({ where: { id: relcp.id } }))?.situacao === 'ABERTO', 'sem data do Bling, a conta do relatório continua em aberto');
+  await prisma.contaPagar.delete({ where: { id: relcp.id } });
 
   secao('Aplicar');
   const aplicado = await sincronizarContasPagar({ ...opcoesBase, leitor: cliente({ listas: fixture.listagem, detalhes: fixture.detalhes }), modo: 'aplicar' });

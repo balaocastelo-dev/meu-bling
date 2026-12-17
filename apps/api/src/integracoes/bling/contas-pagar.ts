@@ -515,7 +515,9 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
   }
 
   const locais = (await banco.contaPagar.findMany({
-    where: { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }] },
+    where: opcoes.somenteBaixas
+      ? { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }, { situacao: { in: ['ABERTO', 'PARCIAL'] } }] }
+      : { OR: [{ blingId: { not: null } }, { origemTipo: 'COMPRA' }] },
     select: {
       id: true,
       blingId: true,
@@ -597,6 +599,51 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
       planos.push({ titulo, local: null, acao: 'ambiguo', preservar: false, duplicatas: ocupados, motivoDuplicata: 'O título de compra correspondente já foi vinculado a outra conta do Bling. Não criei duplicata.' });
     } else {
       planos.push({ titulo, local: null, acao: 'criar', preservar: false, duplicatas: [], motivoDuplicata: null });
+    }
+  }
+
+  if (opcoes.somenteBaixas) {
+    // Contas que vieram do relatório do Bling (id "RELCP:...") ou foram lançadas aqui não têm o id
+    // da API. Para a baixa, casa pelo fornecedor (id, nome ou nº do documento), valor e vencimento.
+    const nomesBling = new Map<string, string | null>();
+    const semIdDaApi = (c: ContaLocal) => !c.blingId || !/^\d+$/.test(c.blingId);
+    const candidatas = locais.filter((c) => semIdDaApi(c) && (c.situacao === 'ABERTO' || c.situacao === 'PARCIAL'));
+    for (const plano of planos) {
+      if (plano.local || plano.acao !== 'criar') continue;
+      const t = plano.titulo;
+      if (t.situacaoLocal !== 'PAGO' && t.situacaoLocal !== 'PARCIAL') continue;
+      let nome = t.contatoNome;
+      if (!nome && t.contatoBlingId) {
+        if (!nomesBling.has(t.contatoBlingId)) {
+          try {
+            const r = await leitor.get<{ data?: any }>(`/contatos/${t.contatoBlingId}`);
+            nomesBling.set(t.contatoBlingId, r?.data?.nome ? String(r.data.nome) : null);
+          } catch {
+            nomesBling.set(t.contatoBlingId, null);
+          }
+        }
+        nome = nomesBling.get(t.contatoBlingId) ?? null;
+      }
+      const doc = t.documento ? norm(t.documento) : '';
+      const bate = (c: ContaLocal) => {
+        if (usados.has(c.id) || !mesmoValor(c.valor, t.valor)) return false;
+        const porDocumento = !!doc && norm(c.observacoes || '').includes(`documento: ${doc}`);
+        if (diaISO(c.vencimento) !== t.vencimentoDia && !porDocumento) return false;
+        if (porDocumento) return true;
+        if (t.contatoBlingId && c.contato?.blingId === t.contatoBlingId) return true;
+        return !!nome && !!c.contato?.nome && norm(c.contato.nome) === norm(nome);
+      };
+      const achadas = candidatas.filter(bate);
+      if (achadas.length === 1) {
+        usados.add(achadas[0].id);
+        plano.local = achadas[0];
+        plano.acao = 'vincular';
+        plano.preservar = comMovimento.has(achadas[0].id);
+      } else if (achadas.length > 1) {
+        plano.acao = 'ambiguo';
+        plano.duplicatas = achadas;
+        plano.motivoDuplicata = 'Mais de uma conta em aberto aqui com o mesmo fornecedor, valor e vencimento. Não dei baixa sozinho.';
+      }
     }
   }
 
@@ -714,7 +761,7 @@ export async function sincronizarContasPagar(opcoes: OpcoesSincronizarContasPaga
             dataPagamento: t.dataPagamento,
             situacaoBling: t.situacaoBling,
             sincronizadoEm: agora,
-            ...(local.blingId ? {} : { blingId: t.blingId }),
+            ...(local.blingId && /^\d+$/.test(local.blingId) ? {} : { blingId: t.blingId }),
             observacoes: [local.observacoes, nota].filter(Boolean).join('\n').slice(0, 2000),
           },
         });
